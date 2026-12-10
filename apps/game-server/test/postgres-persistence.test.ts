@@ -130,7 +130,13 @@ async function startEmbeddedPg(): Promise<{ stop(): Promise<void> }> {
 
 let pgServer: { stop(): Promise<void> };
 
+// Embedded-бинарники в репозитории — только windows-x64. На других
+// платформах сьют пропускаем: покрытие PG там даёт джоба smoke-pg
+// (живой postgres:16), а юнит-прогон не должен от платформы зависеть.
+const hasEmbeddedPg = process.platform === "win32";
+
 beforeAll(async () => {
+  if (!hasEmbeddedPg) return;
   pgServer = await startEmbeddedPg();
   url = `postgresql://postgres:postgres@127.0.0.1:${PORT}/postgres`;
 }, 180_000);
@@ -144,7 +150,7 @@ const WORLD_ID = "11111111-2222-4333-8444-555555555555";
 const PLAYER_ID = "00000000-0000-0000-0000-000000000000";
 const CMD_ID = "33333333-2222-4333-8444-555555555555";
 
-describe("PostgresPersistence (issue 22)", () => {
+describe.skipIf(!hasEmbeddedPg)("PostgresPersistence (issue 22)", () => {
   it("контракт Persistence: снапшот/журнал/команды", async () => {
     const db = client();
     await db.migrate();

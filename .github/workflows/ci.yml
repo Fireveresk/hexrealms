@@ -140,6 +140,10 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Спеки импортируют @hexrealms/* — резолвятся через dist пакетов.
+      - name: Build workspace-пакетов (для импортов e2e-спеков)
+        run: pnpm --filter @hexrealms/web... build
+
       - name: Build server image (текущий коммит)
         run: docker build -t hexrealms-server:ci .
 

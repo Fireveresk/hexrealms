@@ -1,0 +1,293 @@
+/**
+ * @hexrealms/game-contracts
+ *
+ * Единый источник протокола между клиентом и сервером.
+ * ВАЖНО: пакет — лист дерева зависимостей. Он не импортирует домен, сервер
+ * или клиент. Любая несовместимая правка схем — бамп PROTOCOL_VERSION.
+ *
+ * Статус: v0, эволюционирует в Sprint 1.
+ */
+import { z } from "zod";
+
+/** Версия протокола. Инкрементируется при несовместимых изменениях схем. */
+export const PROTOCOL_VERSION = 1;
+
+// ---------------------------------------------------------------------------
+// Примитивы
+// ---------------------------------------------------------------------------
+
+export const AxialCoordSchema = z
+  .object({ q: z.number().int(), r: z.number().int() })
+  .strict();
+export type AxialCoord = z.infer<typeof AxialCoordSchema>;
+
+export const HexKeySchema = z.string().regex(/^-?\d+,-?\d+$/);
+export type HexKey = z.infer<typeof HexKeySchema>;
+
+// ---------------------------------------------------------------------------
+// Мир (генерируется сервером детерминированно; клиент получает только проекции)
+// ---------------------------------------------------------------------------
+
+export const WorldSizeSchema = z.enum(["small", "medium", "large"]);
+export type WorldSize = z.infer<typeof WorldSizeSchema>;
+
+export const TerrainSchema = z.enum([
+  "plains",
+  "forest",
+  "water",
+  "mountain",
+  "desert",
+]);
+export type Terrain = z.infer<typeof TerrainSchema>;
+
+/** Состояние тумана войны для конкретного гекса у конкретного игрока. */
+export const FogStateSchema = z.enum(["unknown", "explored", "visible"]);
+export type FogState = z.infer<typeof FogStateSchema>;
+
+export const WorldEventKindSchema = z.enum([
+  "treasure",
+  "chest",
+  "battle",
+  "cave",
+  "dungeon",
+  "quest",
+]);
+export type WorldEventKind = z.infer<typeof WorldEventKindSchema>;
+
+// ---------------------------------------------------------------------------
+// Команды (клиент → сервер). Сервер валидирует и либо принимает, либо отклоняет.
+// ---------------------------------------------------------------------------
+
+export const CreateWorldCommandSchema = z
+  .object({
+    type: z.literal("CreateWorld"),
+    seed: z.string().min(1).max(128),
+    size: WorldSizeSchema,
+  })
+  .strict();
+export type CreateWorldCommand = z.infer<typeof CreateWorldCommandSchema>;
+
+export const MoveToCommandSchema = z
+  .object({
+    type: z.literal("MoveTo"),
+    worldId: z.string().uuid(),
+    to: AxialCoordSchema,
+  })
+  .strict();
+export type MoveToCommand = z.infer<typeof MoveToCommandSchema>;
+
+export const ResolveEventCommandSchema = z
+  .object({
+    type: z.literal("ResolveEvent"),
+    worldId: z.string().uuid(),
+    eventId: z.string().min(1),
+  })
+  .strict();
+export type ResolveEventCommand = z.infer<typeof ResolveEventCommandSchema>;
+
+export const EnterDungeonCommandSchema = z
+  .object({
+    type: z.literal("EnterDungeon"),
+    worldId: z.string().uuid(),
+    eventId: z.string().min(1),
+  })
+  .strict();
+export type EnterDungeonCommand = z.infer<typeof EnterDungeonCommandSchema>;
+
+export const ExitDungeonCommandSchema = z
+  .object({
+    type: z.literal("ExitDungeon"),
+    dungeonRunId: z.string().uuid(),
+  })
+  .strict();
+export type ExitDungeonCommand = z.infer<typeof ExitDungeonCommandSchema>;
+
+export const SubmitCombatActionCommandSchema = z
+  .object({
+    type: z.literal("SubmitCombatAction"),
+    combatId: z.string().uuid(),
+    action: z.object({
+      kind: z.enum(["attack", "ability", "retreat"]),
+      abilityId: z.string().optional(),
+      targetId: z.string().optional(),
+    }),
+  })
+  .strict();
+export type SubmitCombatActionCommand = z.infer<typeof SubmitCombatActionCommandSchema>;
+
+export const CommandSchema = z.discriminatedUnion("type", [
+  CreateWorldCommandSchema,
+  MoveToCommandSchema,
+  ResolveEventCommandSchema,
+  EnterDungeonCommandSchema,
+  ExitDungeonCommandSchema,
+  SubmitCombatActionCommandSchema,
+]);
+export type Command = z.infer<typeof CommandSchema>;
+
+// ---------------------------------------------------------------------------
+// События домена (сервер → журнал событий / проекции для клиента)
+// ---------------------------------------------------------------------------
+
+export const WorldCreatedEventSchema = z
+  .object({
+    type: z.literal("WorldCreated"),
+    worldId: z.string().uuid(),
+    playerId: z.string().uuid(),
+    seed: z.string(),
+    size: WorldSizeSchema,
+    worldGenVersion: z.number().int(),
+    occurredAt: z.string(),
+  })
+  .strict();
+export type WorldCreatedEvent = z.infer<typeof WorldCreatedEventSchema>;
+
+export const HexEnteredEventSchema = z
+  .object({
+    type: z.literal("HexEntered"),
+    worldId: z.string().uuid(),
+    playerId: z.string().uuid(),
+    q: z.number().int(),
+    r: z.number().int(),
+    occurredAt: z.string(),
+  })
+  .strict();
+export type HexEnteredEvent = z.infer<typeof HexEnteredEventSchema>;
+
+export const EventResolvedEventSchema = z
+  .object({
+    type: z.literal("EventResolved"),
+    worldId: z.string().uuid(),
+    playerId: z.string().uuid(),
+    eventId: z.string(),
+    outcome: z.object({
+      summary: z.string(),
+      rewards: z
+        .object({
+          gold: z.number().int().nonnegative(),
+          experience: z.number().int().nonnegative(),
+        })
+        .strict(),
+    }),
+    occurredAt: z.string(),
+  })
+  .strict();
+export type EventResolvedEvent = z.infer<typeof EventResolvedEventSchema>;
+
+export const DungeonEnteredEventSchema = z
+  .object({
+    type: z.literal("DungeonEntered"),
+    worldId: z.string().uuid(),
+    playerId: z.string().uuid(),
+    eventId: z.string(),
+    dungeonRunId: z.string().uuid(),
+    occurredAt: z.string(),
+  })
+  .strict();
+export type DungeonEnteredEvent = z.infer<typeof DungeonEnteredEventSchema>;
+
+export const DungeonExitedEventSchema = z
+  .object({
+    type: z.literal("DungeonExited"),
+    worldId: z.string().uuid(),
+    playerId: z.string().uuid(),
+    dungeonRunId: z.string().uuid(),
+    occurredAt: z.string(),
+  })
+  .strict();
+export type DungeonExitedEvent = z.infer<typeof DungeonExitedEventSchema>;
+
+/** Машина состояний боя — порядок состояний из мастер-спецификации. */
+export const CombatStateSchema = z.enum([
+  "created",
+  "round_started",
+  "actor_turn",
+  "action_resolved",
+  "round_end",
+  "victory",
+  "defeat",
+  "retreat",
+]);
+export type CombatState = z.infer<typeof CombatStateSchema>;
+
+export const CombatActionResolvedEventSchema = z
+  .object({
+    type: z.literal("CombatActionResolved"),
+    combatId: z.string().uuid(),
+    state: CombatStateSchema,
+    actorId: z.string(),
+    log: z.array(z.string()),
+    rewards: z
+      .object({
+        gold: z.number().int().nonnegative(),
+        experience: z.number().int().nonnegative(),
+      })
+      .strict()
+      .optional(),
+    occurredAt: z.string(),
+  })
+  .strict();
+export type CombatActionResolvedEvent = z.infer<typeof CombatActionResolvedEventSchema>;
+
+export const DomainEventSchema = z.discriminatedUnion("type", [
+  WorldCreatedEventSchema,
+  HexEnteredEventSchema,
+  EventResolvedEventSchema,
+  DungeonEnteredEventSchema,
+  DungeonExitedEventSchema,
+  CombatActionResolvedEventSchema,
+]);
+export type DomainEvent = z.infer<typeof DomainEventSchema>;
+
+// ---------------------------------------------------------------------------
+// Проекции (что сервер отдаёт клиенту)
+// ---------------------------------------------------------------------------
+
+/**
+ * Проекция гекса из тумана войны. Сервер НИКОГДА не отправляет содержимое
+ * гексов со статусом unknown; содержимое событий — только для visible.
+ */
+export const HexViewSchema = z
+  .object({
+    q: z.number().int(),
+    r: z.number().int(),
+    fog: FogStateSchema,
+    terrain: TerrainSchema.optional(),
+    event: z
+      .object({ id: z.string(), kind: WorldEventKindSchema })
+      .strict()
+      .optional(),
+  })
+  .strict();
+export type HexView = z.infer<typeof HexViewSchema>;
+
+export const WorldViewSchema = z
+  .object({
+    worldId: z.string().uuid(),
+    playerId: z.string().uuid(),
+    size: WorldSizeSchema,
+    playerPosition: AxialCoordSchema,
+    hexes: z.array(HexViewSchema),
+  })
+  .strict();
+export type WorldView = z.infer<typeof WorldViewSchema>;
+
+// ---------------------------------------------------------------------------
+// Ошибки
+// ---------------------------------------------------------------------------
+
+export const CommandRejectionSchema = z
+  .object({
+    code: z.enum([
+      "invalid_command",
+      "not_adjacent",
+      "impassable_terrain",
+      "not_your_turn",
+      "invalid_state_transition",
+      "event_not_found",
+      "unauthorized",
+    ]),
+    message: z.string(),
+  })
+  .strict();
+export type CommandRejection = z.infer<typeof CommandRejectionSchema>;

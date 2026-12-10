@@ -170,12 +170,18 @@ describe("данж-противники (issue 6)", () => {
     if (last!.state !== "victory") return; // случайно проигранный бой — пропускаем проверку наград
     const gained = last!.rewards!;
     const mult = isBoss ? 3 : 2;
-    // Мировой диапазон: gold 10..39, exp 8..27 — данж строго выше мирового максимума при ×2+.
-    expect(gained.gold).toBeGreaterThan(39);
-    expect(gained.experience).toBeGreaterThan(27);
+    // Контракт issue 6: награды данжа = мировой диапазон (gold 10..39,
+    // exp 8..27) × множитель. «Строго выше мирового максимума» при ×2
+    // математически не гарантировано (базовый ролл 8..13), поэтому
+    // проверяем ровно контракт формулы, а не усиление, которого нет.
+    expect(gained.gold % mult).toBe(0);
+    expect(gained.experience % mult).toBe(0);
+    expect(gained.gold / mult).toBeGreaterThanOrEqual(10);
+    expect(gained.gold / mult).toBeLessThanOrEqual(39);
+    expect(gained.experience / mult).toBeGreaterThanOrEqual(8);
+    expect(gained.experience / mult).toBeLessThanOrEqual(27);
     expect(ctx.state.gold - worldBefore.gold).toBe(gained.gold);
     expect(run.resolvedEvents.has(mob.id)).toBe(true);
-    void mult;
   });
 
   it("лут данжа: treasure в данже разрешается и даёт предмет; позиции мобов персистентны", async () => {

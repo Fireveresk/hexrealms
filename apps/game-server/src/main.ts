@@ -10,12 +10,70 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { CommandSchema, PROTOCOL_VERSION } from "@hexrealms/game-contracts";
 import { CommandHandler } from "./commands.js";
 import { WorldStore, buildWorldView } from "./store.js";
+import { AuthError, verifyJwt, type VerifyOptions } from "./auth/jwt.js";
+import { createJwksClient, type FetchLike } from "./auth/jwks.js";
 
 const PORT = Number(process.env.PORT ?? 7101);
 
-export function createGameServer() {
+export interface AuthConfig {
+  /** rs256: jwksUrl + fetch; hs256: secret. */
+  mode: "rs256" | "hs256";
+  jwksUrl?: string;
+  secret?: string;
+  issuer?: string;
+  audience?: string;
+}
+
+export interface GameServerOptions {
+  auth?: AuthConfig;
+  /** Инжектируется в тестах; по умолчанию — глобальный fetch. */
+  jwksFetch?: FetchLike;
+}
+
+export interface AuthContext {
+  playerId: string;
+  claims: Record<string, unknown>;
+}
+
+function bearerToken(req: IncomingMessage): string | null {
+  const header = req.headers.authorization;
+  if (!header?.startsWith("Bearer ")) return null;
+  return header.slice("Bearer ".length).trim() || null;
+}
+
+export function createGameServer(options: GameServerOptions = {}) {
   const store = new WorldStore();
   const handler = new CommandHandler(store);
+
+  const getJwks = createJwksClient(
+    options.jwksFetch ??
+      ((url: string) => fetch(url) as Promise<{ ok: boolean; json: () => Promise<unknown> }>),
+  );
+
+  /** Верификация токена по конфигу. Бросает AuthError. */
+  async function authenticate(req: IncomingMessage): Promise<AuthContext> {
+    const auth = options.auth;
+    if (!auth) throw new AuthError("jwks_fetch_failed"); // auth не настроен — 503 выше
+    const token = bearerToken(req);
+    if (!token) throw new AuthError("malformed");
+
+    const verifyOpts: VerifyOptions = {
+      ...(auth.issuer !== undefined ? { issuer: auth.issuer } : {}),
+      ...(auth.audience !== undefined ? { audience: auth.audience } : {}),
+    };
+    if (auth.mode === "hs256") {
+      verifyOpts.secret = auth.secret!;
+    } else {
+      if (!auth.jwksUrl) throw new AuthError("jwks_fetch_failed");
+      verifyOpts.jwks = await getJwks(auth.jwksUrl);
+    }
+    const claims = verifyJwt(token, verifyOpts);
+    const playerId = claims.sub;
+    if (typeof playerId !== "string" || playerId.length === 0) {
+      throw new AuthError("malformed");
+    }
+    return { playerId, claims };
+  }
 
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -25,6 +83,22 @@ export function createGameServer() {
 
     if (req.method === "GET" && path === "/v1/health") {
       res.end(JSON.stringify({ ok: true, protocolVersion: PROTOCOL_VERSION }));
+      return;
+    }
+
+    if (req.method === "GET" && path === "/v1/me") {
+      if (!options.auth) {
+        res.statusCode = 503;
+        res.end(JSON.stringify({ error: "auth не настроен (SUPABASE_URL или SUPABASE_JWT_SECRET)" }));
+        return;
+      }
+      try {
+        const ctx = await authenticate(req);
+        res.end(JSON.stringify({ playerId: ctx.playerId }));
+      } catch (e) {
+        res.statusCode = 401;
+        res.end(JSON.stringify({ code: "unauthorized", message: e instanceof AuthError ? e.code : "invalid" }));
+      }
       return;
     }
 
@@ -102,7 +176,26 @@ const invokedDirectly =
   process.argv[1] !== undefined &&
   fileURLToPath(import.meta.url) === resolve(process.argv[1]);
 if (invokedDirectly) {
-  createGameServer().listen(PORT, () => {
-    console.log(`[game-server] слушает :${PORT}`);
+  const auth = authFromEnv(process.env);
+  createGameServer(auth ? { auth } : {}).listen(PORT, () => {
+    console.log(`[game-server] слушает :${PORT}${auth ? ` (auth: ${auth.mode})` : " (без auth)"}`);
   });
+}
+
+/** Конфиг auth из env: RS256 через Supabase URL или HS256 через JWT secret. */
+function authFromEnv(env: NodeJS.ProcessEnv): AuthConfig | undefined {
+  const audience = env.SUPABASE_AUDIENCE ?? "authenticated";
+  if (env.SUPABASE_URL) {
+    const base = env.SUPABASE_URL.replace(/\/$/, "");
+    return {
+      mode: "rs256",
+      jwksUrl: `${base}/auth/v1/.well-known/jwks.json`,
+      issuer: `${base}/auth/v1`,
+      audience,
+    };
+  }
+  if (env.SUPABASE_JWT_SECRET) {
+    return { mode: "hs256", secret: env.SUPABASE_JWT_SECRET, audience };
+  }
+  return undefined;
 }

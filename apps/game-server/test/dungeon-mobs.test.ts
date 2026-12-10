@@ -111,6 +111,7 @@ describe("данж-противники (issue 6)", () => {
     expect(run.mobPositions.get(mob.id)).toEqual({ q: mob.q, r: mob.r });
 
     // Делаем один шаг в данже (к соседу). Мобы в агро-радиусе двигаются.
+    const mobBefore = run.mobPositions.get(mob.id)!;
     const neighbor = neighborsOf(run.playerPosition).find(
       (h) => run.map.tiles[hexKey(h)]?.passable,
     )!;
@@ -120,9 +121,16 @@ describe("данж-противники (issue 6)", () => {
     );
     expect(r1.ok).toBe(true);
     const mobPos = run.mobPositions.get(mob.id)!;
-    const distNow = hexDistance(mobPos, run.playerPosition);
     if (before <= 3 && before > 1) {
-      expect(distNow).toBeLessThanOrEqual(before);
+      // Контракт патруля: моб делает ровно один шаг вдоль кратчайшего пути
+      // к НОВОЙ позиции игрока (или стоит, если следующий гекс занят).
+      // hexDistance не подходит: на карте с препятствиями шаг по обходному
+      // пути может временно УВЕЛИЧИТЬ эвклидову дистанцию (флак теста).
+      const passable = (h: { q: number; r: number }) => run.map.tiles[hexKey(h)]?.passable ?? false;
+      const dToNew = findPath(mobBefore, run.playerPosition, { isPassable: passable })!.length;
+      const dAfter = findPath(mobPos, run.playerPosition, { isPassable: passable })!.length;
+      const moved = mobPos.q !== mobBefore.q || mobPos.r !== mobBefore.r;
+      expect(dAfter).toBe(moved ? dToNew - 1 : dToNew);
     }
 
     // Идём на гекс моба — немедленный бой (CombatStarted в ответе MoveTo).

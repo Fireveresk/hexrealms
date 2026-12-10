@@ -17,12 +17,15 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { eq, and, asc, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
 import type { DomainEvent } from "@hexrealms/game-contracts";
 import type {
   Persistence,
   SequencedEvent,
   WorldSnapshot,
 } from "./types.js";
+import type { PlayerAccount, PlayerDirectory } from "../auth/players.js";
+import { normalizeEmail } from "../auth/players.js";
 
 export const worlds = pgTable("worlds", {
   id: uuid("id").primaryKey(),
@@ -63,6 +66,13 @@ export const commandResults = pgTable(
   (t) => [primaryKey({ columns: [t.scopeKey, t.commandId] })],
 );
 
+export const players = pgTable("players", {
+  id: uuid("id").primaryKey(),
+  email: text("email").notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 const MIGRATIONS = `
 CREATE TABLE IF NOT EXISTS worlds (
   id uuid PRIMARY KEY,
@@ -91,6 +101,12 @@ CREATE TABLE IF NOT EXISTS command_results (
   command_id uuid NOT NULL,
   result jsonb NOT NULL,
   PRIMARY KEY (scope_key, command_id)
+);
+CREATE TABLE IF NOT EXISTS players (
+  id uuid PRIMARY KEY,
+  email text NOT NULL UNIQUE,
+  password_hash text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE worlds ADD COLUMN IF NOT EXISTS dungeon_run jsonb;
 `;
@@ -211,5 +227,60 @@ export class PostgresPersistence implements Persistence {
       )
       .limit(1);
     return rows[0]?.result;
+  }
+}
+
+/** Каталог игроков собственного auth (issue 23) поверх того же подключения. */
+export class PostgresPlayerDirectory implements PlayerDirectory {
+  private db: NodePgDatabase;
+  private pool: Pool;
+
+  constructor(connectionString: string) {
+    this.pool = new Pool({ connectionString });
+    this.db = drizzle(this.pool);
+  }
+
+  async close(): Promise<void> {
+    await this.pool.end();
+  }
+
+  async create(email: string, passwordHash: string): Promise<PlayerAccount> {
+    const account: PlayerAccount = {
+      id: randomUUID(),
+      email: normalizeEmail(email),
+      passwordHash,
+      createdAt: new Date().toISOString(),
+    };
+    try {
+      await this.db.insert(players).values({
+        id: account.id,
+        email: account.email,
+        passwordHash: account.passwordHash,
+        createdAt: new Date(account.createdAt),
+      });
+    } catch (e) {
+      // 23505 unique_violation — email уже занят.
+      if (typeof e === "object" && e !== null && "code" in e && e.code === "23505") {
+        throw new Error("email занят");
+      }
+      throw e;
+    }
+    return account;
+  }
+
+  async findByEmail(email: string): Promise<PlayerAccount | undefined> {
+    const rows = await this.db
+      .select()
+      .from(players)
+      .where(eq(players.email, normalizeEmail(email)))
+      .limit(1);
+    const row = rows[0];
+    if (!row) return undefined;
+    return {
+      id: row.id,
+      email: row.email,
+      passwordHash: row.passwordHash,
+      createdAt: row.createdAt.toISOString(),
+    };
   }
 }

@@ -4,7 +4,7 @@ import type { Persistence } from "./types.js";
 
 export * from "./types.js";
 export { MemoryPersistence } from "./memory.js";
-export { PostgresPersistence } from "./postgres.js";
+export { PostgresPersistence, PostgresPlayerDirectory } from "./postgres.js";
 
 /**
  * Бэкенд персистентности по env: DATABASE_URL → PostgreSQL,

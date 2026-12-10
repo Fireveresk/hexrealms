@@ -15,7 +15,7 @@ import type { AddressInfo } from "node:net";
 import EmbeddedPostgres from "embedded-postgres";
 import type { DomainEvent } from "@hexrealms/game-contracts";
 import { neighborsOf } from "@hexrealms/game-domain";
-import { PostgresPersistence } from "../src/persistence/postgres.js";
+import { PostgresPersistence, PostgresPlayerDirectory } from "../src/persistence/postgres.js";
 import type { WorldSnapshot } from "../src/persistence/types.js";
 import { WorldStore } from "../src/store.js";
 import { CommandHandler } from "../src/commands.js";
@@ -24,7 +24,7 @@ import { createGameServer } from "../src/main.js";
 const PORT = 55000 + Math.floor(Math.random() * 4000);
 let pg: EmbeddedPostgres;
 let url: string;
-const dbs: PostgresPersistence[] = [];
+const dbs: Array<{ close(): Promise<void> }> = [];
 
 /** Свежий клиент; пулы закрываем в afterAll до остановки сервера. */
 function client(): PostgresPersistence {
@@ -159,5 +159,19 @@ describe("PostgresPersistence (issue 22)", () => {
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
+  }, 60_000);
+
+  it("каталог игроков own-auth: create/findByEmail, дубликат → отказ (issue 23)", async () => {
+    const persistence = client();
+    await persistence.migrate();
+    const directory = new PostgresPlayerDirectory(url);
+    dbs.push(directory);
+
+    const account = await directory.create("Hero@Example.com", "scrypt$fake");
+    expect(account.email).toBe("hero@example.com"); // нормализация
+    const found = await directory.findByEmail("HERO@example.com");
+    expect(found?.id).toBe(account.id);
+    expect(await directory.findByEmail("none@example.com")).toBeUndefined();
+    await expect(directory.create("hero@example.com", "other")).rejects.toThrow("email занят");
   }, 60_000);
 });

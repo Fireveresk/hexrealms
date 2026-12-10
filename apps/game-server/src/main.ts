@@ -11,10 +11,13 @@ import { CommandSchema, PROTOCOL_VERSION } from "@hexrealms/game-contracts";
 import { CommandHandler } from "./commands.js";
 import { buildCombatView } from "./combat-projection.js";
 import { WorldStore, buildWorldView } from "./store.js";
-import { AuthError, verifyJwt, type VerifyOptions } from "./auth/jwt.js";
+import { AuthError, signJwt, verifyJwt, type VerifyOptions } from "./auth/jwt.js";
 import { createJwksClient, type FetchLike } from "./auth/jwks.js";
+import { hashPassword, verifyPassword } from "./auth/password.js";
+import { MemoryPlayerDirectory, type PlayerDirectory } from "./auth/players.js";
 import {
   MemoryPersistence,
+  PostgresPlayerDirectory,
   createPersistence,
   type Persistence,
 } from "./persistence/index.js";
@@ -22,8 +25,8 @@ import {
 const PORT = Number(process.env.PORT ?? 7101);
 
 export interface AuthConfig {
-  /** rs256: jwksUrl + fetch; hs256: secret. */
-  mode: "rs256" | "hs256";
+  /** rs256: jwksUrl + fetch; hs256: secret; own: свой выпуск HS256-токенов. */
+  mode: "rs256" | "hs256" | "own";
   jwksUrl?: string;
   secret?: string;
   issuer?: string;
@@ -36,6 +39,8 @@ export interface GameServerOptions {
   jwksFetch?: FetchLike;
   /** Инжектируется в тестах; по умолчанию — MemoryPersistence. */
   persistence?: Persistence;
+  /** Каталог игроков для mode: "own"; по умолчанию — MemoryPlayerDirectory. */
+  players?: PlayerDirectory;
 }
 
 /** playerId для анонимного режима (auth не сконфигурирован). */
@@ -55,6 +60,7 @@ function bearerToken(req: IncomingMessage): string | null {
 export function createGameServer(options: GameServerOptions = {}) {
   const store = new WorldStore(options.persistence ?? new MemoryPersistence());
   const handler = new CommandHandler(store);
+  const players = options.players ?? new MemoryPlayerDirectory();
 
   const getJwks = createJwksClient(
     options.jwksFetch ??
@@ -72,11 +78,12 @@ export function createGameServer(options: GameServerOptions = {}) {
       ...(auth.issuer !== undefined ? { issuer: auth.issuer } : {}),
       ...(auth.audience !== undefined ? { audience: auth.audience } : {}),
     };
-    if (auth.mode === "hs256") {
-      verifyOpts.secret = auth.secret!;
-    } else {
+    if (auth.mode === "rs256") {
       if (!auth.jwksUrl) throw new AuthError("jwks_fetch_failed");
       verifyOpts.jwks = await getJwks(auth.jwksUrl);
+    } else {
+      // hs256 (Supabase legacy) и own (собственный выпуск) — shared secret.
+      verifyOpts.secret = auth.secret!;
     }
     const claims = verifyJwt(token, verifyOpts);
     const playerId = claims.sub;
@@ -109,10 +116,48 @@ export function createGameServer(options: GameServerOptions = {}) {
       return;
     }
 
+    // --- Собственный auth (issue 23): только при mode "own" ---
+    if (options.auth?.mode === "own" && path === "/v1/auth/register" && req.method === "POST") {
+      const secret = options.auth?.secret;
+      if (!secret) {
+        res.statusCode = 500;
+        res.end(JSON.stringify({ code: "auth_misconfigured", message: "own-режим требует secret" }));
+        return;
+      }
+      const body = parseAuthBody(await readBody(req));
+      if (!body) {
+        res.statusCode = 400;
+        res.end(JSON.stringify({ code: "invalid_command", message: "нужны email и password (8+ символов)" }));
+        return;
+      }
+      try {
+        const account = await players.create(body.email, hashPassword(body.password));
+        res.statusCode = 201;
+        res.end(JSON.stringify({ playerId: account.id, token: issueToken(account.id, account.email, secret) }));
+      } catch {
+        res.statusCode = 409;
+        res.end(JSON.stringify({ code: "email_taken", message: "email уже зарегистрирован" }));
+      }
+      return;
+    }
+    if (options.auth?.mode === "own" && path === "/v1/auth/login" && req.method === "POST") {
+      const body = parseAuthBody(await readBody(req));
+      const account = body ? await players.findByEmail(body.email) : undefined;
+      const secret = options.auth?.secret;
+      // Единый отказ: не раскрываем, email существует или нет.
+      if (!secret || !body || !account || !verifyPassword(body.password, account.passwordHash)) {
+        res.statusCode = 401;
+        res.end(JSON.stringify({ code: "unauthorized", message: "неверный email или пароль" }));
+        return;
+      }
+      res.end(JSON.stringify({ playerId: account.id, token: issueToken(account.id, account.email, secret) }));
+      return;
+    }
+
     if (req.method === "GET" && path === "/v1/me") {
       if (!options.auth) {
         res.statusCode = 503;
-        res.end(JSON.stringify({ error: "auth не настроен (SUPABASE_URL или SUPABASE_JWT_SECRET)" }));
+        res.end(JSON.stringify({ error: "auth не настроен (AUTH_MODE=own + AUTH_SECRET или SUPABASE_*)" }));
         return;
       }
       try {
@@ -270,6 +315,30 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
+const TOKEN_TTL_SECONDS = 30 * 24 * 3600;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function parseAuthBody(raw: string): { email: string; password: string } | null {
+  try {
+    const body = JSON.parse(raw) as { email?: unknown; password?: unknown };
+    if (typeof body.email !== "string" || typeof body.password !== "string") return null;
+    if (!EMAIL_RE.test(body.email) || body.password.length < 8 || body.password.length > 72) {
+      return null;
+    }
+    return { email: body.email, password: body.password };
+  } catch {
+    return null;
+  }
+}
+
+function issueToken(playerId: string, email: string, secret: string): string {
+  const now = Math.floor(Date.now() / 1000);
+  return signJwt(
+    { sub: playerId, email, iat: now, exp: now + TOKEN_TTL_SECONDS },
+    { alg: "HS256", secret },
+  );
+}
+
 // Запуск напрямую (node dist/main.js), не при импорте из тестов.
 const invokedDirectly =
   process.argv[1] !== undefined &&
@@ -278,15 +347,30 @@ if (invokedDirectly) {
   void (async () => {
     const auth = authFromEnv(process.env);
     const persistence = await createPersistence(process.env);
-    createGameServer({ ...(auth ? { auth } : {}), persistence }).listen(PORT, () => {
+    // Каталог игроков own-режима: в БД при DATABASE_URL, иначе in-memory.
+    const players =
+      auth?.mode === "own" && process.env.DATABASE_URL
+        ? new PostgresPlayerDirectory(process.env.DATABASE_URL)
+        : new MemoryPlayerDirectory();
+    createGameServer({ ...(auth ? { auth } : {}), persistence, players }).listen(PORT, () => {
       console.log(`[game-server] слушает :${PORT}${auth ? ` (auth: ${auth.mode})` : " (без auth, anon-режим)"}`);
     });
   })();
 }
 
-/** Конфиг auth из env: RS256 через Supabase URL или HS256 через JWT secret. */
+/**
+ * Конфиг auth из env (issue 23 добавляет own-режим):
+ *  AUTH_MODE=own + AUTH_SECRET → собственный auth (выпуск HS256-токенов,
+ *    каталог игроков — в БД при DATABASE_URL, иначе in-memory);
+ *  иначе Supabase: RS256 через SUPABASE_URL (JWKS) или HS256 через
+ *  SUPABASE_JWT_SECRET; ничего нет — анонимный режим.
+ */
 function authFromEnv(env: NodeJS.ProcessEnv): AuthConfig | undefined {
   const audience = env.SUPABASE_AUDIENCE ?? "authenticated";
+  if (env.AUTH_MODE === "own") {
+    if (!env.AUTH_SECRET) throw new Error("AUTH_MODE=own требует AUTH_SECRET");
+    return { mode: "own", secret: env.AUTH_SECRET };
+  }
   if (env.SUPABASE_URL) {
     const base = env.SUPABASE_URL.replace(/\/$/, "");
     return {

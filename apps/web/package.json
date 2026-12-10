@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "check": "tsc -p tsconfig.json --noEmit",
+    "check:bundle": "node scripts/check-bundle.mjs",
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {

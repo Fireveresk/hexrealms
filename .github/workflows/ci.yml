@@ -29,5 +29,8 @@ jobs:
       - name: Build all packages
         run: pnpm -r build
 
+      - name: Bundle budget (issue 21: ≤ 2.5 MB initial JS)
+        run: pnpm --filter @hexrealms/web check:bundle
+
       - name: Unit tests
         run: pnpm -r test

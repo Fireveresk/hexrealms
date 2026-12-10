@@ -36,7 +36,8 @@ services:
       retries: 10
 
   game-server:
-    image: ghcr.io/fireveresk/hexrealms:latest
+    # SERVER_IMAGE — override локальной сборкой (CI e2e), по умолчанию GHCR.
+    image: ${SERVER_IMAGE:-ghcr.io/fireveresk/hexrealms:latest}
     restart: unless-stopped
     profiles: ["prod"]
     environment:
@@ -47,6 +48,14 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    healthcheck:
+      # node:22-alpine без curl/wget — health через встроенный fetch.
+      test:
+        - CMD-SHELL
+        - node -e "fetch('http://127.0.0.1:7101/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
   web:
     build:
@@ -57,7 +66,14 @@ services:
     ports:
       - "8080:80"
     depends_on:
-      - game-server
+      game-server:
+        condition: service_healthy
+    healthcheck:
+      # Проверяем весь same-origin контур: nginx -> прокси /v1 -> сервер.
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1/v1/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
 volumes:
   pgdata:

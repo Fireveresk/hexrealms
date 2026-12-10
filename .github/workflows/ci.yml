@@ -114,3 +114,41 @@ jobs:
           docker tag hexrealms-server "$IMAGE:${GITHUB_SHA::7}"
           docker push "$IMAGE:latest"
           docker push "$IMAGE:${GITHUB_SHA::7}"
+
+  # Прогон Playwright-приёмки против продового стека (compose, профиль
+  # prod): реальные Dockerfile.web/nginx.conf + образ сервера ТЕКУЩЕГО
+  # коммита (собираем локально, без GHCR). Same-origin через nginx:8080.
+  e2e-prod:
+    runs-on: ubuntu-latest
+    env:
+      AUTH_SECRET: e2e-ci-secret
+      SERVER_IMAGE: hexrealms-server:ci
+      BASE_URL: http://localhost:8080
+      VITE_API_URL: http://localhost:8080
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build server image (текущий коммит)
+        run: docker build -t hexrealms-server:ci .
+
+      - name: Поднять продовый стек
+        run: docker compose --profile prod up -d --build --wait
+
+      - name: Playwright e2e против http://localhost:8080
+        run: pnpm --filter @hexrealms/web exec playwright install --with-deps chromium && pnpm --filter @hexrealms/web exec playwright test
+
+      - name: Остановить стек
+        if: always()
+        run: docker compose --profile prod down -v

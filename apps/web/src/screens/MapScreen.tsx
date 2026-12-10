@@ -4,8 +4,9 @@
  */
 import { useEffect, useRef, useState } from "react";
 import Phaser from "phaser";
-import type { Terrain } from "@hexrealms/game-domain";
+import type { Terrain, WorldEventKind } from "@hexrealms/game-domain";
 import { gameStore, useGameStore } from "../game/store.js";
+import { eventAtPlayer } from "../game/moves.js";
 import { WorldScene, type WorldSceneEvents } from "../phaser/WorldScene.js";
 
 interface SelectedHex {
@@ -15,8 +16,17 @@ interface SelectedHex {
   fog: string;
 }
 
+const EVENT_ACTION_LABELS: Record<WorldEventKind, string> = {
+  battle: "Вступить в бой",
+  dungeon: "Войти в данж",
+  cave: "Исследовать пещеру",
+  treasure: "Собрать сокровище",
+  chest: "Открыть сундук",
+  quest: "Взять задание",
+};
+
 export function MapScreen() {
-  const { view, status, screen } = useGameStore();
+  const { view, status, screen, dungeonRunId, inDungeon } = useGameStore();
   const containerRef = useRef<HTMLDivElement>(null);
   const gameRef = useRef<Phaser.Game | null>(null);
   const [selected, setSelected] = useState<SelectedHex | null>(null);
@@ -24,9 +34,6 @@ export function MapScreen() {
   // Жизненный цикл Phaser-игры: создаём один раз, убиваем на размонтировании.
   useEffect(() => {
     if (!containerRef.current || gameRef.current) return;
-    const events: WorldSceneEvents = {
-      onHexSelect: (hex) => setSelected(hex),
-    };
     const game = new Phaser.Game({
       type: Phaser.AUTO,
       parent: containerRef.current,
@@ -40,9 +47,14 @@ export function MapScreen() {
       scene: [WorldScene],
     });
     gameRef.current = game;
+    // Колбэки — через registry (см. WorldScene.create).
+    const events: WorldSceneEvents = {
+      onHexSelect: (hex) => setSelected(hex),
+      onHexMove: (hex) => void gameStore.moveTo(hex),
+    };
+    game.registry.set("worldSceneEvents", events);
     game.events.once(Phaser.Core.Events.READY, () => {
       const scene = game.scene.getScene("WorldScene") as WorldScene;
-      scene.init(events);
       const snapshot = gameStore.getSnapshot().view;
       if (snapshot) scene.setView(snapshot);
     });
@@ -82,6 +94,40 @@ export function MapScreen() {
           гекс [{selected.q}, {selected.r}] · {selected.terrain} · {selected.fog}
         </div>
       )}
+
+      {/* Действие на месте (issue 18): событие под ногами / выход из данжа. */}
+      {view && (() => {
+        const playerEvent = eventAtPlayer(view);
+        if (playerEvent) {
+          return (
+            <button
+              type="button"
+              className="absolute left-1/2 -translate-x-1/2 bottom-4 rounded-lg bg-amber-600 px-5 py-2.5 text-sm font-medium text-white shadow-lg active:bg-amber-700"
+              onClick={() =>
+                void (playerEvent.kind === "dungeon"
+                  ? gameStore.enterDungeon(playerEvent.id)
+                  : gameStore.resolveEvent(playerEvent.id))
+              }
+              data-testid="event-action"
+            >
+              {EVENT_ACTION_LABELS[playerEvent.kind]}
+            </button>
+          );
+        }
+        if (inDungeon && dungeonRunId) {
+          return (
+            <button
+              type="button"
+              className="absolute left-1/2 -translate-x-1/2 bottom-4 rounded-lg bg-sky-700 px-5 py-2.5 text-sm font-medium text-white shadow-lg active:bg-sky-800"
+              onClick={() => void gameStore.exitDungeon()}
+              data-testid="exit-dungeon"
+            >
+              Выйти из данжа (портал)
+            </button>
+          );
+        }
+        return null;
+      })()}
     </div>
   );
 }

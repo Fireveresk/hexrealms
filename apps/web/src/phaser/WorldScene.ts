@@ -6,6 +6,7 @@
 import Phaser from "phaser";
 import { hexKey, type Terrain } from "@hexrealms/game-domain";
 import type { WorldView } from "@hexrealms/game-contracts";
+import { legalMoveTargets } from "../game/moves.js";
 
 const TERRAIN_COLORS: Record<Terrain, number> = {
   plains: 0x5a8f4d,
@@ -36,7 +37,10 @@ function hexCorners(): number[] {
 }
 
 export interface WorldSceneEvents {
+  /** Клик по гексу без действия — инфо-выбор. */
   onHexSelect?: (hex: { q: number; r: number; terrain: Terrain; fog: string }) => void;
+  /** Клик по доступному для хода гексу (issue 18). */
+  onHexMove?: (hex: { q: number; r: number }) => void;
 }
 
 export class WorldScene extends Phaser.Scene {
@@ -51,11 +55,11 @@ export class WorldScene extends Phaser.Scene {
     super("WorldScene");
   }
 
-  init(data: WorldSceneEvents): void {
-    this.eventsRef = data ?? {};
-  }
-
   create(): void {
+    // Колбэки React передаём через registry: доступен сразу после создания
+    // Phaser.Game, в отличие от init-data (системный init(undefined)
+    // перезаписал бы ручной вызов).
+    this.eventsRef = this.registry.get("worldSceneEvents") ?? {};
     this.hexLayer = this.add.layer();
     this.markerLayer = this.add.layer();
     this.setupCamera();
@@ -68,15 +72,14 @@ export class WorldScene extends Phaser.Scene {
     if (this.hexLayer) this.renderView(view);
   }
 
-  setHandlers(handlers: WorldSceneEvents): void {
-    this.eventsRef = handlers;
-  }
-
   private renderView(view: WorldView): void {
     this.hexLayer?.removeAll(true);
     this.markerLayer?.removeAll(true);
     this.selectedRing = null;
     const polygonPoints = hexCorners();
+    const moveTargets = new Set(
+      legalMoveTargets(view).map((h) => `${h.q},${h.r}`),
+    );
 
     for (const hex of view.hexes) {
       const { x, y } = hexToPixel(hex.q, hex.r);
@@ -91,12 +94,23 @@ export class WorldScene extends Phaser.Scene {
       poly.setData("r", hex.r);
       poly.setData("terrain", hex.terrain);
       poly.setData("fog", hex.fog);
+      const isMoveTarget = moveTargets.has(`${hex.q},${hex.r}`);
+      poly.setData("moveTarget", isMoveTarget);
       poly.setInteractive({
         hitArea: new Phaser.Geom.Polygon(polygonPoints),
         hitAreaCallback: Phaser.Geom.Polygon.Contains,
         useHandCursor: true,
       });
       this.hexLayer!.add(poly);
+
+      // Индикация доступного хода (issue 18): тонкое светлое кольцо.
+      if (isMoveTarget) {
+        const ring = this.add
+          .circle(x, y, HEX_SIZE - 4)
+          .setStrokeStyle(2, 0xffffff, 0.55)
+          .setFillStyle(0xffffff, 0.12);
+        this.markerLayer!.add(ring);
+      }
 
       // Маркер события (сервер отдаёт только visible).
       if (hex.event) {
@@ -148,17 +162,21 @@ export class WorldScene extends Phaser.Scene {
       dragging = false;
     });
 
-    // Тап/клик по гексу → колбэк в React.
+    // Тап/клик по гексу: доступный ход — ходим сразу, иначе — инфо-выбор.
     this.input.on(
       "gameobjectdown",
       (_p: Phaser.Input.Pointer, obj: Phaser.GameObjects.Polygon) => {
+        const q = obj.getData("q") as number;
+        const r = obj.getData("r") as number;
         if (this.selectedRing) this.selectedRing.destroy();
         this.selectedRing = this.add
           .circle(obj.x, obj.y, HEX_SIZE - 2)
           .setStrokeStyle(2, 0xffffff, 0.9)
           .setFillStyle();
-        const q = obj.getData("q") as number;
-        const r = obj.getData("r") as number;
+        if (obj.getData("moveTarget") === true) {
+          this.eventsRef.onHexMove?.({ q, r });
+          return;
+        }
         this.eventsRef.onHexSelect?.({
           q,
           r,

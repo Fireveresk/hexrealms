@@ -17,8 +17,8 @@ function makeView(overrides: Partial<WorldView> = {}): WorldView {
     size: "small",
     playerPosition: { q: 0, r: 0 },
     hexes: [
-      { q: 0, r: 0, fog: "visible", terrain: "plains" },
-      { q: 1, r: 0, fog: "visible", terrain: "forest", event: { id: "evt-1", kind: "battle" } },
+      { q: 0, r: 0, fog: "visible", terrain: "plains", passable: true },
+      { q: 1, r: 0, fog: "visible", terrain: "forest", passable: true, event: { id: "evt-1", kind: "battle" } },
     ],
     gold: 0,
     experience: 0,
@@ -42,6 +42,16 @@ class FakeApi implements GameApi {
     if (cmd.type === "MoveTo") {
       const v = this.views.get(cmd.worldId)!;
       this.views.set(cmd.worldId, { ...v, playerPosition: cmd.to });
+      return [
+        {
+          type: "HexEntered",
+          worldId: cmd.worldId,
+          playerId: "00000000-0000-0000-0000-000000000000",
+          q: cmd.to.q,
+          r: cmd.to.r,
+          occurredAt: new Date().toISOString(),
+        },
+      ] as DomainEvent[];
     }
     return [] as DomainEvent[];
   }

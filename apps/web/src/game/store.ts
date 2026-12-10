@@ -17,6 +17,10 @@ export interface GameState {
   combat: CombatView | null;
   screen: Screen;
   connected: boolean;
+  /** Активный забег данжа (issue 15): из события DungeonEntered. */
+  dungeonRunId: string | null;
+  /** Игрок внутри данжа (для кнопки портала). После reload не восстанавливается. */
+  inDungeon: boolean;
 }
 
 const initialState: GameState = {
@@ -27,6 +31,8 @@ const initialState: GameState = {
   combat: null,
   screen: "map",
   connected: false,
+  dungeonRunId: null,
+  inDungeon: false,
 };
 
 export interface StoreDeps {
@@ -94,6 +100,14 @@ export function createGameStore({ api }: StoreDeps) {
           await refreshView();
         }
         break;
+      case "DungeonEntered":
+        set({ dungeonRunId: event.dungeonRunId, inDungeon: true });
+        await refreshView();
+        break;
+      case "DungeonExited":
+        set({ dungeonRunId: null, inDungeon: false });
+        await refreshView();
+        break;
       default:
         await refreshView();
         break;
@@ -145,8 +159,8 @@ export function createGameStore({ api }: StoreDeps) {
     async moveTo(hex: { q: number; r: number }): Promise<void> {
       if (!state.worldId) return;
       try {
-        await api.command({ type: "MoveTo", worldId: state.worldId, to: hex });
-        await refreshView();
+        const events = await api.command({ type: "MoveTo", worldId: state.worldId, to: hex });
+        for (const e of events) await handleServerEvent(e);
       } catch (err) {
         set({ error: err instanceof Error ? err.message : String(err) });
       }
@@ -155,16 +169,12 @@ export function createGameStore({ api }: StoreDeps) {
     async attack(): Promise<void> {
       if (!state.combat) return;
       try {
-        await api.command({
+        const events = await api.command({
           type: "SubmitCombatAction",
           combatId: state.combat.combatId,
           action: { kind: "attack" },
         });
-        await refreshCombat(state.combat.combatId);
-        const current = state.combat;
-        if (current && (current.state === "victory" || current.state === "defeat" || current.state === "retreat")) {
-          await refreshView();
-        }
+        for (const e of events) await handleServerEvent(e);
       } catch (err) {
         set({ error: err instanceof Error ? err.message : String(err) });
       }
@@ -173,13 +183,46 @@ export function createGameStore({ api }: StoreDeps) {
     async retreat(): Promise<void> {
       if (!state.combat) return;
       try {
-        await api.command({
+        const events = await api.command({
           type: "SubmitCombatAction",
           combatId: state.combat.combatId,
           action: { kind: "retreat" },
         });
-        await refreshCombat(state.combat.combatId);
-        await refreshView();
+        for (const e of events) await handleServerEvent(e);
+      } catch (err) {
+        set({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    /** Разрешить событие на гексе, где стоит игрок (issue 18). */
+    async resolveEvent(eventId: string): Promise<void> {
+      if (!state.worldId) return;
+      try {
+        const events = await api.command({ type: "ResolveEvent", worldId: state.worldId, eventId });
+        for (const e of events) await handleServerEvent(e);
+      } catch (err) {
+        set({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    /** Войти в данж (issue 15 на клиенте). */
+    async enterDungeon(eventId: string): Promise<void> {
+      if (!state.worldId) return;
+      try {
+        const events = await api.command({ type: "EnterDungeon", worldId: state.worldId, eventId });
+        for (const e of events) await handleServerEvent(e);
+      } catch (err) {
+        set({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    /** Выйти из данжа через портал возврата. */
+    async exitDungeon(): Promise<void> {
+      if (!state.dungeonRunId) return;
+      try {
+        const events = await api.command({ type: "ExitDungeon", dungeonRunId: state.dungeonRunId });
+        set({ dungeonRunId: null, inDungeon: false });
+        for (const e of events) await handleServerEvent(e);
       } catch (err) {
         set({ error: err instanceof Error ? err.message : String(err) });
       }

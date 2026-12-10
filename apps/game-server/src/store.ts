@@ -472,6 +472,7 @@ export function buildWorldView(state: WorldState): WorldView {
       r: tile.r,
       fog,
       terrain: tile.terrain,
+      passable: tile.passable,
     };
     // События — только в зоне видимости и только неразрешённые.
     if (fog === "visible" && eventId && pendingEvents.has(eventId)) {

@@ -302,6 +302,8 @@ export const HexViewSchema = z
     r: z.number().int(),
     fog: FogStateSchema,
     terrain: TerrainSchema.optional(),
+    /** Проходимость гекса (issue 18: подсветка доступных ходов). */
+    passable: z.boolean(),
     event: z
       .object({ id: z.string(), kind: WorldEventKindSchema })
       .strict()

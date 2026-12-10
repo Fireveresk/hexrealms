@@ -34,3 +34,54 @@ jobs:
 
       - name: Unit tests
         run: pnpm -r test
+
+  # Продовый путь PostgreSQL: смоук сервера с DATABASE_URL против живой БД
+  # (регистрация own-auth → мир → ход → рестарт → данные на месте).
+  smoke-pg:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: hexrealms
+          POSTGRES_PASSWORD: hexrealms
+          POSTGRES_DB: hexrealms
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U hexrealms -d hexrealms"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build server (и его workspace-зависимости)
+        run: pnpm --filter @hexrealms/game-server... build
+
+      - name: PG smoke (хвост Sprint 2: миграции, own-auth, resume после рестарта)
+        run: pnpm --filter @hexrealms/game-server smoke:pg
+        env:
+          SMOKE_DATABASE_URL: postgres://hexrealms:hexrealms@localhost:5432/hexrealms
+
+  # Сборка Docker-образа сервера без пуша: ловим поломки Dockerfile
+  # на каждом пуше (локально Docker может отсутствовать).
+  docker-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build server image
+        run: docker build -t hexrealms-server .

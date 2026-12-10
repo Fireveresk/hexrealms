@@ -1,0 +1,9 @@
+node_modules
+**/node_modules
+**/dist
+.git
+.github
+.tmp
+*.log
+apps/web
+docker-compose.yml

@@ -123,8 +123,18 @@ function startServer(extraEnv) {
   };
 }
 
-console.log("[smoke] поднимаем временный PostgreSQL…");
-const pgServer = await startPg();
+// Внешняя БД (CI: сервис-контейнер postgres) — встроенный кластер не нужен.
+// Без SMOKE_DATABASE_URL поднимаем временный кластер из бинарников
+// embedded-postgres (локальный прогон на Windows).
+const externalUrl = process.env.SMOKE_DATABASE_URL;
+let pgServer;
+if (externalUrl) {
+  console.log("[smoke] используем внешний PostgreSQL (SMOKE_DATABASE_URL)");
+  pgServer = { url: externalUrl, stop: async () => {} };
+} else {
+  console.log("[smoke] поднимаем временный PostgreSQL…");
+  pgServer = await startPg();
+}
 try {
   console.log("[smoke] первый запуск сервера (миграции + own-auth + PG)…");
   let worldId = "";

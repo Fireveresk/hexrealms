@@ -2,11 +2,16 @@
 # Запуск: docker compose up -d
 # Сервер подхватит БД через DATABASE_URL:
 #   DATABASE_URL=postgres://hexrealms:hexrealms@localhost:5432/hexrealms pnpm --filter @hexrealms/game-server start
+# Образ postgres по умолчанию создаёт кластер в UTF8 — именно такая
+# кодировка требуется (боевой лог содержит «→»). Для БД вне Docker:
+# createdb -E UTF8 -T template0 hexrealms (иначе на локали ОС с кодовой
+# страницей отличной от UTF8 initdb молча создаст кластер в ней).
 # Без Docker (в т.ч. CI и локальные тесты) используется embedded-postgres —
 # см. apps/game-server/test/postgres-persistence.test.ts.
 services:
   postgres:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_USER: hexrealms
       POSTGRES_PASSWORD: hexrealms
@@ -15,6 +20,11 @@ services:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hexrealms -d hexrealms"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
 volumes:
   pgdata:

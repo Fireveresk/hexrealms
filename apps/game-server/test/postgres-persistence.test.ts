@@ -19,6 +19,7 @@ import pg from "pg";
 import type { DomainEvent } from "@hexrealms/game-contracts";
 import { createCombat, neighborsOf } from "@hexrealms/game-domain";
 import { PostgresPersistence, PostgresPlayerDirectory } from "../src/persistence/postgres.js";
+import { createPersistence } from "../src/persistence/index.js";
 import type { WorldSnapshot } from "../src/persistence/types.js";
 import { WorldStore } from "../src/store.js";
 import { CommandHandler } from "../src/commands.js";
@@ -330,6 +331,22 @@ describe("PostgresPersistence (issue 22)", () => {
       }
       expect(["victory", "defeat", "retreat"]).toContain(entry!.combat.phase);
     }
+  }, 60_000);
+
+  it("фабрика createPersistence: миграции при старте, данные переживают пересоздание", async () => {
+    // Путь продового сервера (node dist/main.js с DATABASE_URL): фабрика
+    // поднимает PG, гоняет миграции; повторный вызов — «рестарт» сервера.
+    const env = { DATABASE_URL: url } as NodeJS.ProcessEnv;
+    const p1 = await createPersistence(env);
+    dbs.push(p1 as PostgresPersistence);
+    const worldId = (await new WorldStore(p1).createWorld(PLAYER_ID, "pg-factory", "small"))
+      .worldId;
+
+    const p2 = await createPersistence(env);
+    dbs.push(p2 as PostgresPersistence);
+    const restored = await new WorldStore(p2).get(worldId);
+    expect(restored?.seed).toBe("pg-factory");
+    expect(restored?.memberIds).toEqual([PLAYER_ID]);
   }, 60_000);
 
   it("каталог игроков own-auth: create/findByEmail, дубликат → отказ (issue 23)", async () => {

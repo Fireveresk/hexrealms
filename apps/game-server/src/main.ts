@@ -384,9 +384,33 @@ if (invokedDirectly) {
       auth?.mode === "own" && process.env.DATABASE_URL
         ? new PostgresPlayerDirectory(process.env.DATABASE_URL)
         : new MemoryPlayerDirectory();
-    createGameServer({ ...(auth ? { auth } : {}), persistence, players }).listen(PORT, () => {
+    const server = createGameServer({
+      ...(auth ? { auth } : {}),
+      persistence,
+      players,
+    }).listen(PORT, () => {
       console.log(`[game-server] слушает :${PORT}${auth ? ` (auth: ${auth.mode})` : " (без auth, anon-режим)"}`);
     });
+
+    // Graceful shutdown: закрываем HTTP, пулы PG и выходим (иначе пулы
+    // держат процесс живым; оркестратор прибьёт SIGKILL через таймаут).
+    const closeable = (x: unknown): { close?: () => Promise<void> } =>
+      x as { close?: () => Promise<void> };
+    for (const signal of ["SIGINT", "SIGTERM"] as const) {
+      process.on(signal, () => {
+        console.log(`[game-server] ${signal}: завершение...`);
+        server.close(() => {
+          void Promise.all([
+            closeable(persistence).close?.(),
+            closeable(players).close?.(),
+          ]).finally(() => process.exit(0));
+        });
+        // Зависшее закрытие (например, живой WS) не должно блокировать
+        // рестарт пода: форс-выход успешным кодом — данные сброшены
+        // по команде, опасности рассинхрона нет.
+        setTimeout(() => process.exit(0), 5_000).unref();
+      });
+    }
   })();
 }
 

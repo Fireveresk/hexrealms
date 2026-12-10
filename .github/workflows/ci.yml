@@ -78,12 +78,33 @@ jobs:
         env:
           SMOKE_DATABASE_URL: postgres://hexrealms:hexrealms@localhost:5432/hexrealms
 
-  # Сборка Docker-образа сервера без пуша: ловим поломки Dockerfile
-  # на каждом пуше (локально Docker может отсутствовать).
+  # Сборка Docker-образа сервера + пуш в GHCR: ловим поломки Dockerfile
+  # на каждом пуше (локально Docker может отсутствовать), а зелёный main
+  # всегда даёт свежий образ для деплоя.
   docker-image:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/fireveresk/hexrealms-server
     steps:
       - uses: actions/checkout@v4
 
       - name: Build server image
         run: docker build -t hexrealms-server .
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Теги: latest для main + короткий sha для точных откатов.
+      - name: Push image
+        run: |
+          docker tag hexrealms-server "$IMAGE:latest"
+          docker tag hexrealms-server "$IMAGE:${GITHUB_SHA::7}"
+          docker push "$IMAGE:latest"
+          docker push "$IMAGE:${GITHUB_SHA::7}"

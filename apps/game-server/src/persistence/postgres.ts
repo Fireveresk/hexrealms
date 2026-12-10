@@ -34,6 +34,7 @@ export const worlds = pgTable("worlds", {
   explored: jsonb("explored").$type<string[]>().notNull(),
   resolvedEvents: jsonb("resolved_events").$type<string[]>().notNull(),
   activeDungeonRunId: uuid("active_dungeon_run_id"),
+  dungeonRun: jsonb("dungeon_run").$type<WorldSnapshot["dungeonRun"]>(),
   gold: integer("gold").notNull().default(0),
   experience: integer("experience").notNull().default(0),
   eventCount: integer("event_count").notNull().default(0),
@@ -73,6 +74,7 @@ CREATE TABLE IF NOT EXISTS worlds (
   explored jsonb NOT NULL,
   resolved_events jsonb NOT NULL,
   active_dungeon_run_id uuid,
+  dungeon_run jsonb,
   gold integer NOT NULL DEFAULT 0,
   experience integer NOT NULL DEFAULT 0,
   event_count integer NOT NULL DEFAULT 0,
@@ -90,6 +92,7 @@ CREATE TABLE IF NOT EXISTS command_results (
   result jsonb NOT NULL,
   PRIMARY KEY (scope_key, command_id)
 );
+ALTER TABLE worlds ADD COLUMN IF NOT EXISTS dungeon_run jsonb;
 `;
 
 export class PostgresPersistence implements Persistence {
@@ -131,7 +134,7 @@ export class PostgresPersistence implements Persistence {
         positionR: s.playerPosition.r,
         explored: s.explored,
         resolvedEvents: s.resolvedEvents,
-        activeDungeonRunId: s.activeDungeonRunId,
+        dungeonRun: s.dungeonRun,
         gold: s.gold,
         experience: s.experience,
         eventCount: s.eventCount,
@@ -147,7 +150,7 @@ export class PostgresPersistence implements Persistence {
           positionR: s.playerPosition.r,
           explored: s.explored,
           resolvedEvents: s.resolvedEvents,
-          activeDungeonRunId: s.activeDungeonRunId,
+          dungeonRun: s.dungeonRun,
           gold: s.gold,
           experience: s.experience,
           eventCount: s.eventCount,
@@ -168,7 +171,7 @@ export class PostgresPersistence implements Persistence {
       playerPosition: { q: row.positionQ, r: row.positionR },
       explored: row.explored,
       resolvedEvents: row.resolvedEvents,
-      activeDungeonRunId: row.activeDungeonRunId,
+      dungeonRun: row.dungeonRun ?? null,
       gold: row.gold,
       experience: row.experience,
       eventCount: row.eventCount,

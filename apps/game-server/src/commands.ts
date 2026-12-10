@@ -4,14 +4,25 @@
  * commandId обеспечивает идемпотентность (повтор — тот же результат,
  * без повторного исполнения).
  */
-import { isNeighbor, hexKey } from "@hexrealms/game-domain";
+import { randomUUID } from "node:crypto";
+import {
+  createCombat,
+  currentActor,
+  hashSeed,
+  isNeighbor,
+  hexKey,
+  levelForExperience,
+  submitAction as submitCombatAction,
+  Rng,
+  type CombatAction,
+} from "@hexrealms/game-domain";
 import type {
   Command,
   CommandRejection,
   DomainEvent,
 } from "@hexrealms/game-contracts";
 import { worldScopeKey } from "./persistence/index.js";
-import { WorldStore, type WorldState } from "./store.js";
+import { WorldStore, type CombatEntry, type WorldState } from "./store.js";
 
 export type CommandResult =
   | { ok: true; events: DomainEvent[]; deduplicated: boolean }
@@ -78,10 +89,12 @@ export class CommandHandler {
         const owned = await this.ownedWorld(command.worldId, playerId);
         if (!("state" in owned)) return owned;
         const { state } = owned;
-        if (!isNeighbor(state.playerPosition, command.to)) {
+        const position = state.dungeonRun ? state.dungeonRun.playerPosition : state.playerPosition;
+        const map = state.dungeonRun ? state.dungeonRun.map : state.map;
+        if (!isNeighbor(position, command.to)) {
           return reject("not_adjacent", "можно ходить только в соседний гекс");
         }
-        const tile = state.map.tiles[hexKey(command.to)];
+        const tile = map.tiles[hexKey(command.to)];
         if (!tile) return reject("invalid_command", "гекс за пределами карты");
         if (!tile.passable) {
           return reject("impassable_terrain", `местность ${tile.terrain} непроходима`);
@@ -98,8 +111,22 @@ export class CommandHandler {
         const owned = await this.ownedWorld(command.worldId, playerId);
         if (!("state" in owned)) return owned;
         const { state } = owned;
-        if (!state.pendingEvents.has(command.eventId)) {
+        if (state.dungeonRun) {
+          return reject("invalid_state_transition", "сначала выйдите из данжа");
+        }
+        const kind = state.pendingEvents.get(command.eventId);
+        if (!kind) {
           return reject("event_not_found", "событие не найдено или уже разрешено");
+        }
+        const node = state.map.events.find((e) => e.id === command.eventId);
+        if (!node || !sameHex(state.playerPosition, node)) {
+          return reject("out_of_range", "нужно стоять на гексе события");
+        }
+        if (kind === "dungeon") {
+          return reject("invalid_state_transition", "входите через EnterDungeon");
+        }
+        if (kind === "battle") {
+          return this.startBattle(state, command.eventId);
         }
         const before = this.store.getEvents(state.worldId).length;
         await this.store.resolveEvent(state, command.eventId);
@@ -113,11 +140,15 @@ export class CommandHandler {
         const owned = await this.ownedWorld(command.worldId, playerId);
         if (!("state" in owned)) return owned;
         const { state } = owned;
+        if (state.dungeonRun) {
+          return reject("invalid_state_transition", "данж уже активен");
+        }
         if (state.pendingEvents.get(command.eventId) !== "dungeon") {
           return reject("event_not_found", "это не вход в данж");
         }
-        if (state.activeDungeonRunId) {
-          return reject("invalid_state_transition", "данж уже активен");
+        const node = state.map.events.find((e) => e.id === command.eventId);
+        if (!node || !sameHex(state.playerPosition, node)) {
+          return reject("out_of_range", "нужно стоять на входе в данж");
         }
         const before = this.store.getEvents(state.worldId).length;
         await this.store.enterDungeon(state, command.eventId);
@@ -129,8 +160,12 @@ export class CommandHandler {
       }
       case "ExitDungeon": {
         const state = await this.store.findByDungeonRun(command.dungeonRunId);
-        if (!state || state.playerId !== playerId) {
+        if (!state || state.playerId !== playerId || !state.dungeonRun) {
           return reject("invalid_state_transition", "активный данж не найден");
+        }
+        // Портал возврата — стартовый гекс данжа (issue 15).
+        if (!sameHex(state.dungeonRun.playerPosition, state.dungeonRun.map.spawn)) {
+          return reject("out_of_range", "портал возврата — только со стартового гекса данжа");
         }
         const before = this.store.getEvents(state.worldId).length;
         await this.store.exitDungeon(state);
@@ -140,9 +175,167 @@ export class CommandHandler {
           deduplicated: false,
         };
       }
-      case "SubmitCombatAction":
-        // Полноценный бой — фаза 2 (issue 16). Отклоняем честно.
-        return reject("invalid_state_transition", "бой ещё не реализован (фаза 2)");
+      case "SubmitCombatAction": {
+        const entry = this.store.getCombat(command.combatId);
+        if (!entry || entry.playerId !== playerId) {
+          return reject("combat_not_found", "бой не найден");
+        }
+        return this.advanceCombat(entry, command.action);
+      }
     }
   }
+
+  /** ResolveEvent kind=battle: создать бой против детерминированных врагов. */
+  private async startBattle(
+    state: WorldState,
+    eventId: string,
+  ): Promise<CommandResult> {
+    const combatId = randomUUID();
+    const seed = `battle:${state.worldId}:${eventId}`;
+    const h = hashSeed(seed);
+    const count = 1 + (h % 2);
+    const names = ["Гоблин", "Волк", "Разбойник", "Скелет", "Гарпия"];
+    const rng = new Rng(h);
+    const enemies = Array.from({ length: count }, (_, i) => ({
+      name: `${names[(h >> (i * 4)) % names.length]!} ${i + 1}`,
+      tier: (1 + (rng.int(0, 2))) as 1 | 2 | 3,
+    }));
+
+    const combat = createCombat(seed, {
+      id: "player",
+      name: "Герой",
+      level: levelForExperience(state.experience),
+    }, enemies);
+
+    const entry: CombatEntry = {
+      combatId,
+      worldId: state.worldId,
+      playerId: state.playerId,
+      eventId,
+      combat,
+    };
+    this.store.createCombatEntry(entry);
+    // Инициатива могла отдать первый ход врагу (tie-break по id) —
+    // прогоняем вражеские ходы до очереди игрока.
+    this.runEnemyTurns(entry);
+
+    const started: DomainEvent = {
+      type: "CombatStarted",
+      combatId,
+      worldId: state.worldId,
+      playerId: state.playerId,
+      state: entry.combat.phase,
+      round: entry.combat.round,
+      actors: entry.combat.actors.map((a) => ({
+        id: a.id,
+        name: a.name,
+        side: a.side,
+        hp: a.hp,
+        maxHp: a.maxHp,
+      })),
+      occurredAt: new Date().toISOString(),
+    };
+    return { ok: true, events: [started], deduplicated: false };
+  }
+
+  /** Ходы врагов до очереди игрока или терминальной фазы (guard от цикла). */
+  private runEnemyTurns(entry: CombatEntry): void {
+    let guard = 0;
+    while (
+      entry.combat.phase === "actor_turn" &&
+      currentActor(entry.combat)?.side === "enemy" &&
+      guard < 20
+    ) {
+      const r = submitCombatAction(entry.combat, currentActor(entry.combat)!.id, {
+        kind: "attack",
+      });
+      if (!r.ok) break;
+      entry.combat = r.combat;
+      guard++;
+    }
+  }
+
+  /** Ход игрока + автоматические ходы врагов до очереди игрока (issue 16). */
+  private async advanceCombat(
+    entry: NonNullable<ReturnType<WorldStore["getCombat"]>>,
+    action: {
+      kind: "attack" | "ability" | "retreat";
+      abilityId?: string | undefined;
+      targetId?: string | undefined;
+    },
+  ): Promise<CommandResult> {
+    const state = await this.store.get(entry.worldId);
+    if (!state) return reject("combat_not_found", "мир боя не найден");
+
+    // exactOptionalPropertyTypes: опциональные поля добавляем только при наличии значения.
+    const target = action.targetId !== undefined ? { targetId: action.targetId } : {};
+    const domainAction: CombatAction =
+      action.kind === "retreat"
+        ? { kind: "retreat" }
+        : action.kind === "ability"
+          ? { kind: "ability", abilityId: action.abilityId ?? "", ...target }
+          : { kind: "attack", ...target };
+
+    // На всякий случай догоняем очередь (инициатива могла быть у врага).
+    this.runEnemyTurns(entry);
+    if (entry.combat.phase !== "actor_turn") {
+      // Бой завершился до хода игрока (например, поражение от стартовых ходов).
+      const event: DomainEvent = {
+        type: "CombatActionResolved",
+        combatId: entry.combatId,
+        state: entry.combat.phase,
+        actorId: "player",
+        log: entry.combat.log,
+        occurredAt: new Date().toISOString(),
+      };
+      return { ok: true, events: [event], deduplicated: false };
+    }
+
+    // Ход игрока.
+    let result = submitCombatAction(entry.combat, "player", domainAction);
+    if (!result.ok) {
+      return reject(
+        result.code === "not_your_turn" ? "not_your_turn" : "invalid_state_transition",
+        result.message,
+      );
+    }
+    entry.combat = result.combat;
+
+    // Ходы врагов до следующего хода игрока.
+    this.runEnemyTurns(entry);
+    const combat = entry.combat;
+
+    // --- Исход: награды и разрешение события ---
+    let rewards: { gold: number; experience: number } | undefined;
+    if (result.outcome === "victory") {
+      const h = hashSeed(`rewards:${entry.combatId}`);
+      rewards = { gold: 10 + (h % 30), experience: 8 + (h % 20) };
+      state.gold += rewards.gold;
+      state.experience += rewards.experience;
+      if (entry.eventId) {
+        state.pendingEvents.delete(entry.eventId);
+        state.resolvedEvents.add(entry.eventId);
+      }
+      await this.store.persistSnapshot(state);
+    }
+
+    const logLines = combat.log;
+    const event: DomainEvent = {
+      type: "CombatActionResolved",
+      combatId: entry.combatId,
+      state: combat.phase,
+      actorId: "player",
+      log: logLines,
+      ...(rewards ? { rewards } : {}),
+      occurredAt: new Date().toISOString(),
+    };
+    return { ok: true, events: [event], deduplicated: false };
+  }
+}
+
+function sameHex(
+  a: { q: number; r: number },
+  b: { q: number; r: number },
+): boolean {
+  return a.q === b.q && a.r === b.r;
 }

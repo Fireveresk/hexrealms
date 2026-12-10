@@ -6,7 +6,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AddressInfo } from "node:net";
 import {
   WORLD_RADIUS_BY_SIZE,
+  findPath,
   hexDistance,
+  hexKey,
 } from "@hexrealms/game-domain";
 import type { DomainEvent, WorldView } from "@hexrealms/game-contracts";
 import { createGameServer } from "../src/main.js";
@@ -180,7 +182,18 @@ describe("event sourcing: replay", () => {
     await handler.execute({ type: "MoveTo", worldId: state.worldId, to: { q: 1, r: 0 } }, "anon");
     await handler.execute({ type: "MoveTo", worldId: state.worldId, to: { q: 2, r: 0 } }, "anon");
 
-    const eventId = [...state.pendingEvents.keys()][0]!;
+    // Issue 14: ResolveEvent требует стоять на гексе события; берём наградный
+    // kind (не battle/dungeon), чтобы событие джерналилось по-старому.
+    // Дорога — честными MoveTo, чтобы позиция попала в журнал (паритет replay).
+    const node = state.map.events.find((e) => e.kind !== "battle" && e.kind !== "dungeon")!;
+    const path = findPath(state.playerPosition, node, {
+      isPassable: (h) => state.map.tiles[hexKey(h)]?.passable ?? false,
+    });
+    expect(path).not.toBeNull();
+    for (const step of path!.slice(1)) {
+      await handler.execute({ type: "MoveTo", worldId: state.worldId, to: step }, "anon");
+    }
+    const eventId = node.id;
     await handler.execute({ type: "ResolveEvent", worldId: state.worldId, eventId }, "anon");
 
     const replayed = store.replay(state.worldId, store.getEvents(state.worldId));
@@ -195,7 +208,10 @@ describe("event sourcing: replay", () => {
     const store = new WorldStore();
     const state = await store.createWorld("anon", "double-resolve", "small");
     const handler = new CommandHandler(store);
-    const eventId = [...state.pendingEvents.keys()][0]!;
+    // Issue 14: стоим на гексе события; наградный kind — разрешение сразу.
+    const node = state.map.events.find((e) => e.kind !== "battle" && e.kind !== "dungeon")!;
+    state.playerPosition = { q: node.q, r: node.r };
+    const eventId = node.id;
 
     const first = await handler.execute({ type: "ResolveEvent", worldId: state.worldId, eventId }, "anon");
     expect(first.ok).toBe(true);

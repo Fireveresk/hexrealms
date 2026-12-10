@@ -11,6 +11,7 @@ import {
   generateWorld,
   hexKey,
   hexesWithin,
+  type Combat,
   type WorldMap,
 } from "@hexrealms/game-domain";
 import type {
@@ -24,6 +25,29 @@ import { MemoryPersistence, type Persistence, type WorldSnapshot } from "./persi
 /** Радиус обзора: гексы вокруг игрока со статусом visible. */
 export const VISIBLE_RADIUS = 2;
 
+/** Радиус карты экземпляра данжа. */
+export const DUNGEON_RADIUS = 6;
+
+/** Экземпляр данжа (issue 15): отдельная карта, привязанная к событию мира. */
+export interface DungeonRunState {
+  runId: string;
+  eventId: string;
+  seed: string;
+  map: WorldMap;
+  playerPosition: { q: number; r: number };
+  explored: Set<string>;
+}
+
+/** Активный бой (issue 16). In-memory: бой — короткая сессия. */
+export interface CombatEntry {
+  combatId: string;
+  worldId: string;
+  playerId: string;
+  /** Событие боя, которое бой разрешает при победе (null — данж-враги). */
+  eventId: string | null;
+  combat: Combat;
+}
+
 export interface WorldState {
   worldId: string;
   playerId: string;
@@ -34,7 +58,7 @@ export interface WorldState {
   pendingEvents: Map<string, WorldEventKind>;
   resolvedEvents: Set<string>;
   explored: Set<string>;
-  activeDungeonRunId: string | null;
+  dungeonRun: DungeonRunState | null;
   gold: number;
   experience: number;
 }
@@ -99,7 +123,16 @@ export class WorldStore {
       ),
       resolvedEvents: new Set(snap.resolvedEvents),
       explored: new Set(snap.explored),
-      activeDungeonRunId: snap.activeDungeonRunId,
+      dungeonRun: snap.dungeonRun
+        ? {
+            runId: snap.dungeonRun.runId,
+            eventId: snap.dungeonRun.eventId,
+            seed: snap.dungeonRun.seed,
+            map: generateWorld(snap.dungeonRun.seed, { radius: DUNGEON_RADIUS }),
+            playerPosition: snap.dungeonRun.playerPosition,
+            explored: new Set(snap.dungeonRun.explored),
+          }
+        : null,
       gold: snap.gold,
       experience: snap.experience,
     };
@@ -129,13 +162,13 @@ export class WorldStore {
       pendingEvents: new Map(map.events.map((e) => [e.id, e.kind])),
       resolvedEvents: new Set(),
       explored: new Set(),
-      activeDungeonRunId: null,
+      dungeonRun: null,
       gold: 0,
       experience: 0,
     };
     this.logs.set(worldId, []);
     this.states.set(worldId, state);
-    this.exploreAround(state);
+    this.exploreAround(map, map.spawn, state.explored);
     await this.emit(worldId, {
       type: "WorldCreated",
       worldId,
@@ -149,9 +182,14 @@ export class WorldStore {
     return state;
   }
 
-  private exploreAround(state: WorldState): void {
-    for (const h of hexesWithin(state.playerPosition, VISIBLE_RADIUS)) {
-      state.explored.add(hexKey(h));
+  /** Отметить обзор вокруг позиции; гексы за краем карты пропускаем. */
+  private exploreAround(
+    map: WorldMap,
+    position: { q: number; r: number },
+    explored: Set<string>,
+  ): void {
+    for (const h of hexesWithin(position, VISIBLE_RADIUS)) {
+      if (map.tiles[hexKey(h)]) explored.add(hexKey(h));
     }
   }
 
@@ -163,11 +201,22 @@ export class WorldStore {
     // Забеги данжей живут в кэше (короткие сессии); восстановленные миры
     // без активного забега не сканируем.
     for (const state of this.states.values()) {
-      if (state.activeDungeonRunId === dungeonRunId) {
+      if (state.dungeonRun?.runId === dungeonRunId) {
         return Promise.resolve(state);
       }
     }
     return Promise.resolve(undefined);
+  }
+
+  // --- Бои (issue 16): in-memory реестр активных боёв ---
+  private combats = new Map<string, CombatEntry>();
+
+  createCombatEntry(entry: CombatEntry): void {
+    this.combats.set(entry.combatId, entry);
+  }
+
+  getCombat(combatId: string): CombatEntry | undefined {
+    return this.combats.get(combatId);
   }
 
   // --- Идемпотентность команд (issue 12): делегирование в персистентность ---
@@ -197,7 +246,15 @@ export class WorldStore {
       playerPosition: state.playerPosition,
       explored: [...state.explored],
       resolvedEvents: [...state.resolvedEvents],
-      activeDungeonRunId: state.activeDungeonRunId,
+      dungeonRun: state.dungeonRun
+        ? {
+            runId: state.dungeonRun.runId,
+            eventId: state.dungeonRun.eventId,
+            seed: state.dungeonRun.seed,
+            playerPosition: state.dungeonRun.playerPosition,
+            explored: [...state.dungeonRun.explored],
+          }
+        : null,
       gold: state.gold,
       experience: state.experience,
       eventCount: this.logs.get(state.worldId)?.length ?? 0,
@@ -208,10 +265,24 @@ export class WorldStore {
     await this.persistence.saveSnapshot(this.snapshotOf(state));
   }
 
-  /** Переместить игрока (валидация — в commands.ts). */
+  /** Снапшот по запросу (например, после боевых наград без доменного события). */
+  async persistSnapshot(state: WorldState): Promise<void> {
+    await this.saveSnapshot(state);
+  }
+
+  /** Переместить игрока (валидация — в commands.ts). В данже — внутри данжа. */
   async movePlayer(state: WorldState, q: number, r: number): Promise<void> {
-    state.playerPosition = { q, r };
-    this.exploreAround(state);
+    if (state.dungeonRun) {
+      state.dungeonRun.playerPosition = { q, r };
+      this.exploreAround(
+        state.dungeonRun.map,
+        state.dungeonRun.playerPosition,
+        state.dungeonRun.explored,
+      );
+    } else {
+      state.playerPosition = { q, r };
+      this.exploreAround(state.map, state.playerPosition, state.explored);
+    }
     await this.emit(state.worldId, {
       type: "HexEntered",
       worldId: state.worldId,
@@ -247,30 +318,42 @@ export class WorldStore {
     await this.saveSnapshot(state);
   }
 
+  /** Создать экземпляр данжа (issue 15). Карта — детерминирована от seed. */
   async enterDungeon(state: WorldState, eventId: string): Promise<string> {
-    const dungeonRunId = randomUUID();
-    state.activeDungeonRunId = dungeonRunId;
+    const runId = randomUUID();
+    const seed = `dungeon:${state.worldId}:${eventId}`;
+    const map = generateWorld(seed, { radius: DUNGEON_RADIUS });
+    const explored = new Set<string>();
+    this.exploreAround(map, map.spawn, explored);
+    state.dungeonRun = {
+      runId,
+      eventId,
+      seed,
+      map,
+      playerPosition: map.spawn,
+      explored,
+    };
     await this.emit(state.worldId, {
       type: "DungeonEntered",
       worldId: state.worldId,
       playerId: state.playerId,
       eventId,
-      dungeonRunId,
+      dungeonRunId: runId,
       occurredAt: new Date().toISOString(),
     });
     await this.saveSnapshot(state);
-    return dungeonRunId;
+    return runId;
   }
 
   async exitDungeon(state: WorldState): Promise<void> {
-    const dungeonRunId = state.activeDungeonRunId;
-    if (!dungeonRunId) return;
-    state.activeDungeonRunId = null;
+    const runId = state.dungeonRun?.runId;
+    if (!runId) return;
+    state.dungeonRun = null;
     await this.emit(state.worldId, {
       type: "DungeonExited",
       worldId: state.worldId,
       playerId: state.playerId,
-      dungeonRunId,
+      dungeonRunId: runId,
       occurredAt: new Date().toISOString(),
     });
     await this.saveSnapshot(state);
@@ -296,13 +379,13 @@ export class WorldStore {
       pendingEvents: new Map(map.events.map((e) => [e.id, e.kind])),
       resolvedEvents: new Set(),
       explored: new Set(),
-      activeDungeonRunId: null,
+      dungeonRun: null,
       gold: 0,
       experience: 0,
     };
     for (const event of log) {
       if (event.type === "WorldCreated") {
-        this.exploreAround(state);
+        this.exploreAround(map, map.spawn, state.explored);
         continue;
       }
       applyEvent(state, event);
@@ -316,7 +399,7 @@ function applyEvent(state: WorldState, event: DomainEvent): void {
     case "HexEntered":
       state.playerPosition = { q: event.q, r: event.r };
       for (const h of hexesWithin(state.playerPosition, VISIBLE_RADIUS)) {
-        state.explored.add(hexKey(h));
+        if (state.map.tiles[hexKey(h)]) state.explored.add(hexKey(h));
       }
       break;
     case "EventResolved":
@@ -325,11 +408,25 @@ function applyEvent(state: WorldState, event: DomainEvent): void {
       state.gold += event.outcome.rewards.gold;
       state.experience += event.outcome.rewards.experience;
       break;
-    case "DungeonEntered":
-      state.activeDungeonRunId = event.dungeonRunId;
+    case "DungeonEntered": {
+      const seed = `dungeon:${state.worldId}:${event.eventId}`;
+      const map = generateWorld(seed, { radius: DUNGEON_RADIUS });
+      const explored = new Set<string>();
+      for (const h of hexesWithin(map.spawn, VISIBLE_RADIUS)) {
+        if (map.tiles[hexKey(h)]) explored.add(hexKey(h));
+      }
+      state.dungeonRun = {
+        runId: event.dungeonRunId,
+        eventId: event.eventId,
+        seed,
+        map,
+        playerPosition: map.spawn,
+        explored,
+      };
       break;
+    }
     case "DungeonExited":
-      state.activeDungeonRunId = null;
+      state.dungeonRun = null;
       break;
     default:
       break;
@@ -345,16 +442,29 @@ function hashString(s: string): number {
   return h >>> 0;
 }
 
-/** Проекция мира для клиента: сервер отдаёт ТОЛЬКО explored/visible гексы. */
+/**
+ * Проекция мира для клиента: сервер отдаёт ТОЛЬКО explored/visible гексы.
+ * В активном данже проецируется карта данжа (issue 15).
+ */
 export function buildWorldView(state: WorldState): WorldView {
+  const run = state.dungeonRun;
+  const map = run ? run.map : state.map;
+  const position = run ? run.playerPosition : state.playerPosition;
+  const explored = run ? run.explored : state.explored;
+  // В данже события мира не показываем (данж-механики — фаза 2).
+  const pendingEvents = run ? new Map<string, WorldEventKind>() : state.pendingEvents;
+
   const visibleNow = new Set(
-    hexesWithin(state.playerPosition, VISIBLE_RADIUS).map(hexKey),
+    hexesWithin(position, VISIBLE_RADIUS).map(hexKey),
   );
   const hexes: WorldView["hexes"] = [];
-  for (const key of state.explored) {
-    const tile = state.map.tiles[key]!;
+  for (const key of explored) {
+    // Защита: explored не должен содержать гексов за краем карты,
+    // но проекция не должна падать даже на повреждённом состоянии.
+    const tile = map.tiles[key];
+    if (!tile) continue;
     const fog = visibleNow.has(key) ? "visible" : "explored";
-    const eventId = state.map.events.find(
+    const eventId = map.events.find(
       (e) => e.q === tile.q && e.r === tile.r,
     )?.id;
     const view: WorldView["hexes"][number] = {
@@ -364,11 +474,11 @@ export function buildWorldView(state: WorldState): WorldView {
       terrain: tile.terrain,
     };
     // События — только в зоне видимости и только неразрешённые.
-    if (fog === "visible" && eventId && state.pendingEvents.has(eventId)) {
+    if (fog === "visible" && eventId && pendingEvents.has(eventId)) {
       view.event = {
         id: eventId,
         // Наборы kind совпадают в домене и контрактах; тип уже проверен Zod-схемой.
-        kind: state.pendingEvents.get(eventId)! as WorldEventKind,
+        kind: pendingEvents.get(eventId)! as WorldEventKind,
       };
     }
     hexes.push(view);
@@ -377,7 +487,7 @@ export function buildWorldView(state: WorldState): WorldView {
     worldId: state.worldId,
     playerId: state.playerId,
     size: state.size,
-    playerPosition: state.playerPosition,
+    playerPosition: position,
     hexes,
   };
 }

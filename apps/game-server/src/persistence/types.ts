@@ -10,6 +10,15 @@ export interface SequencedEvent {
   event: DomainEvent;
 }
 
+/** Сериализуемое состояние забега данжа (карта регенерируется из seed). */
+export interface DungeonRunSnapshot {
+  runId: string;
+  eventId: string;
+  seed: string;
+  playerPosition: { q: number; r: number };
+  explored: string[];
+}
+
 /** Снапшот состояния мира. pendingEvents не хранятся — выводятся из карты. */
 export interface WorldSnapshot {
   worldId: string;
@@ -19,7 +28,7 @@ export interface WorldSnapshot {
   playerPosition: { q: number; r: number };
   explored: string[];
   resolvedEvents: string[];
-  activeDungeonRunId: string | null;
+  dungeonRun: DungeonRunSnapshot | null;
   gold: number;
   experience: number;
   /** Сколько событий журнала уже учтено в снапшоте. */

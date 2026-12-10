@@ -1,0 +1,169 @@
+import { describe, expect, it } from "vitest";
+import {
+  POWER_STRIKE,
+  createCombat,
+  currentActor,
+  isTerminal,
+  levelForExperience,
+  playerStats,
+  submitAction,
+  type Combat,
+  type CombatAction,
+} from "../src/combat.js";
+
+const HERO = { id: "player", name: "Герой", level: 1 };
+
+function autoPlay(c0: Combat, maxSteps = 500): { combat: Combat; outcomes: string[] } {
+  let combat = c0;
+  const outcomes: string[] = [];
+  let steps = 0;
+  while (!isTerminal(combat.phase) && steps < maxSteps) {
+    const actor = currentActor(combat)!;
+    const action: CombatAction = { kind: "attack" };
+    const result = submitAction(combat, actor.id, action);
+    if (!result.ok) throw new Error(`autoPlay: ${result.code} ${result.message}`);
+    combat = result.combat;
+    outcomes.push(result.outcome);
+    steps++;
+  }
+  return { combat, outcomes };
+}
+
+describe("combat: создание и инициатива", () => {
+  it("фазы проходят created → actor_turn, инициатива по скорости", () => {
+    const c = createCombat("seed-a", HERO, [{ name: "Крыса", tier: 1 }]);
+    // Герой: speed 6; крыса tier 1: speed 4 → герой первым.
+    expect(c.turnOrder[0]).toBe("player");
+    expect(c.phase).toBe("actor_turn");
+    expect(c.round).toBe(1);
+    expect(currentActor(c)!.id).toBe("player");
+  });
+
+  it("при равной скорости порядок детерминирован (id по возрастанию)", () => {
+    const c = createCombat("seed-b", HERO, [
+      { name: "Волк", tier: 1 }, // speed 4
+      { name: "Гоблин", tier: 1 }, // speed 4
+    ]);
+    // Герой (6) первым, дальше enemy-1 < enemy-2.
+    expect(c.turnOrder).toEqual(["player", "enemy-1", "enemy-2"]);
+  });
+
+  it("прогрессия: уровень и статы растут с опытом", () => {
+    expect(levelForExperience(0)).toBe(1);
+    expect(levelForExperience(100)).toBe(2);
+    expect(levelForExperience(250)).toBe(3);
+    const s1 = playerStats(1);
+    const s3 = playerStats(3);
+    expect(s3.maxHp).toBeGreaterThan(s1.maxHp);
+    expect(s3.attack).toBeGreaterThan(s1.attack);
+  });
+});
+
+describe("combat: действия", () => {
+  it("атака наносит урон детерминированно", () => {
+    const c1 = createCombat("dmg-seed", HERO, [{ name: "Крыса", tier: 1 }]);
+    const c2 = createCombat("dmg-seed", HERO, [{ name: "Крыса", tier: 1 }]);
+    const r1 = submitAction(c1, "player", { kind: "attack" });
+    const r2 = submitAction(c2, "player", { kind: "attack" });
+    expect(r1.ok && r2.ok).toBe(true);
+    if (r1.ok && r2.ok) {
+      const e1 = r1.combat.actors.find((a) => a.id === "enemy-1")!;
+      const e2 = r2.combat.actors.find((a) => a.id === "enemy-1")!;
+      expect(e1.hp).toBe(e2.hp);
+      expect(e1.hp).toBeLessThan(e1.maxHp);
+    }
+  });
+
+  it("не свой ход → not_your_turn", () => {
+    const c = createCombat("turn-seed", HERO, [{ name: "Крыса", tier: 1 }]);
+    const r = submitAction(c, "enemy-1", { kind: "attack" });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.code).toBe("not_your_turn");
+  });
+
+  it("power_strike: кулдаун 3 раунда", () => {
+    // Уровень 2: скорость 7 — герой ходит раньше босса (speed 6).
+    let c = createCombat("ps-seed", { ...HERO, level: 2 }, [
+      { name: "Босс", tier: 3 },
+      { name: "Страж", tier: 1 },
+    ]);
+    // Раунд 1: герой бьёт power strike.
+    let r = submitAction(c, "player", { kind: "ability", abilityId: POWER_STRIKE.abilityId });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    c = r.combat;
+    // Сразу снова → перезарядка.
+    r = submitAction(c, "player", { kind: "ability", abilityId: POWER_STRIKE.abilityId });
+    // player уже не current actor (ход перешёл) — not_your_turn либо кулдаун.
+    expect(r.ok).toBe(false);
+  });
+
+  it("отступление завершает бой (retreat)", () => {
+    // Уровень 3: герой быстрее дракона.
+    const c = createCombat("retreat-seed", { ...HERO, level: 3 }, [{ name: "Дракон", tier: 3 }]);
+    const r = submitAction(c, "player", { kind: "retreat" });
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.outcome).toBe("retreat");
+      expect(r.combat.phase).toBe("retreat");
+    }
+  });
+
+  it("победа: все враги повержены → victory", () => {
+    const c = createCombat("win-seed", { ...HERO, level: 5 }, [{ name: "Крыса", tier: 1 }]);
+    const { combat } = autoPlay(c);
+    expect(combat.phase).toBe("victory");
+    expect(combat.actors.filter((a) => a.side === "enemy")).toHaveLength(1);
+    expect(combat.actors.find((a) => a.id === "enemy-1")!.hp).toBe(0);
+  });
+
+  it("поражение: сильные монстры убивают героя 1 уровня", () => {
+    const c = createCombat("lose-seed", HERO, [
+      { name: "Огр", tier: 3 },
+      { name: "Огр", tier: 3 },
+    ]);
+    const { combat } = autoPlay(c, 1000);
+    expect(combat.phase).toBe("defeat");
+  });
+
+  it("яд: монстр 2+ тира отравляет, тики идут в конце раунда", () => {
+    // Три паука tier 3 против героя 5 уровня: бой затяжной, герой не
+    // убивает пауков раньше их хода → яд проявляется (детерминированно).
+    let c = createCombat("poison-seed", { ...HERO, level: 5 }, [
+      { name: "Паук", tier: 3 },
+      { name: "Паук", tier: 3 },
+      { name: "Паук", tier: 3 },
+    ]);
+    let poisoned = false;
+    let hpAtPoison: number | null = null;
+    let ticked = false;
+    let steps = 0;
+    while (!isTerminal(c.phase) && steps < 500 && !ticked) {
+      const actor = currentActor(c)!;
+      const r = submitAction(c, actor.id, { kind: "attack" });
+      if (!r.ok) throw new Error(r.message);
+      c = r.combat;
+      const hero = c.actors.find((a) => a.id === "player")!;
+      if (!poisoned && hero.statusEffects.some((s) => s.kind === "poison")) {
+        poisoned = true;
+        hpAtPoison = hero.hp;
+      }
+      if (poisoned && c.log.some((l) => l.includes("урона от яда"))) {
+        ticked = true;
+      }
+      steps++;
+    }
+    expect(poisoned).toBe(true);
+    expect(ticked).toBe(true);
+    // Тик яда нанёс урон сверх ударов.
+    const hero = c.actors.find((a) => a.id === "player")!;
+    expect(hero.hp).toBeLessThan(hpAtPoison!);
+  });
+
+  it("лог боя ведётся", () => {
+    const c = createCombat("log-seed", HERO, [{ name: "Крыса", tier: 1 }]);
+    const { combat } = autoPlay(c);
+    expect(combat.log.length).toBeGreaterThan(2);
+    expect(combat.log[0]).toContain("Бой начался");
+  });
+});

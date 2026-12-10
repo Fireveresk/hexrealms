@@ -235,12 +235,55 @@ export const CombatActionResolvedEventSchema = z
   .strict();
 export type CombatActionResolvedEvent = z.infer<typeof CombatActionResolvedEventSchema>;
 
+// ---------------------------------------------------------------------------
+// Бой (issue 16): проекция и событие старта
+// ---------------------------------------------------------------------------
+
+export const CombatActorViewSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    side: z.enum(["player", "enemy"]),
+    hp: z.number().int(),
+    maxHp: z.number().int(),
+  })
+  .strict();
+export type CombatActorView = z.infer<typeof CombatActorViewSchema>;
+
+export const CombatViewSchema = z
+  .object({
+    combatId: z.string().uuid(),
+    worldId: z.string().uuid(),
+    state: CombatStateSchema,
+    round: z.number().int().positive(),
+    actors: z.array(CombatActorViewSchema),
+    currentActorId: z.string().nullable(),
+    log: z.array(z.string()),
+  })
+  .strict();
+export type CombatView = z.infer<typeof CombatViewSchema>;
+
+export const CombatStartedEventSchema = z
+  .object({
+    type: z.literal("CombatStarted"),
+    combatId: z.string().uuid(),
+    worldId: z.string().uuid(),
+    playerId: z.string().uuid(),
+    state: CombatStateSchema,
+    round: z.number().int().positive(),
+    actors: z.array(CombatActorViewSchema),
+    occurredAt: z.string(),
+  })
+  .strict();
+export type CombatStartedEvent = z.infer<typeof CombatStartedEventSchema>;
+
 export const DomainEventSchema = z.discriminatedUnion("type", [
   WorldCreatedEventSchema,
   HexEnteredEventSchema,
   EventResolvedEventSchema,
   DungeonEnteredEventSchema,
   DungeonExitedEventSchema,
+  CombatStartedEventSchema,
   CombatActionResolvedEventSchema,
 ]);
 export type DomainEvent = z.infer<typeof DomainEventSchema>;
@@ -291,6 +334,8 @@ export const CommandRejectionSchema = z
       "not_your_turn",
       "invalid_state_transition",
       "event_not_found",
+      "out_of_range",
+      "combat_not_found",
       "unauthorized",
     ]),
     message: z.string(),

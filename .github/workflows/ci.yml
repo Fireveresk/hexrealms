@@ -146,6 +146,10 @@ jobs:
       - name: Поднять продовый стек
         run: docker compose --profile prod up -d --build --wait
 
+      - name: Логи контейнеров при падении
+        if: failure()
+        run: docker compose --profile prod logs --no-color
+
       - name: Playwright e2e против http://localhost:8080
         run: pnpm --filter @hexrealms/web exec playwright install --with-deps chromium && pnpm --filter @hexrealms/web exec playwright test
 

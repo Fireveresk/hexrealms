@@ -81,6 +81,35 @@ async function walkTo(worldId: string, map: WorldMap, from: AxialCoord, target: 
   expect(view.playerPosition).toEqual(goal);
 }
 
+/**
+ * Начинает бой через HTTP, в котором герой доживает до своего хода.
+ * Бой сеется случайным UUID combatId, поэтому враги в свой первый ход
+ * иногда убивают героя — тогда CombatStarted приходит терминальным
+ * ('defeat'). Перебираем сиды, пока не найдём выживаемый бой.
+ */
+async function startSurvivableBattle(
+  prefix: string,
+): Promise<{ worldId: string; started: CombatStartedEvent }> {
+  for (let i = 0; i < 50; i++) {
+    const { seed, map } = seedWithEvent("battle", `${prefix}-${i}`);
+    const createRes = await post({ type: "CreateWorld", seed, size: "small" });
+    expect(createRes.status).toBe(200);
+    const { events } = (await createRes.json()) as { events: { type: string; worldId: string }[] };
+    const worldId = events.find((e) => e.type === "WorldCreated")!.worldId;
+    const battle = map.events.find((e) => e.kind === "battle")!;
+
+    await walkTo(worldId, map, map.spawn, battle);
+
+    const resolveRes = await post({ type: "ResolveEvent", worldId, eventId: battle.id });
+    expect(resolveRes.status).toBe(200);
+    const started = ((await resolveRes.json()) as { events: CombatStartedEvent[] }).events.find(
+      (e) => e.type === "CombatStarted",
+    )!;
+    if (started.state === "actor_turn") return { worldId, started };
+  }
+  throw new Error(`не найден бой, где герой переживает первый раунд (prefix=${prefix})`);
+}
+
 describe("issue 14: ResolveEvent по контексту", () => {
   it("ResolveEvent не на гексе события → 422 out_of_range", async () => {
     const store = new WorldStore();
@@ -241,20 +270,7 @@ describe("issues 15–16 через HTTP: данж и бой", () => {
   });
 
   it("бой через HTTP: CombatStarted → вид боя → ход → CombatActionResolved", async () => {
-    const { seed, map } = seedWithEvent("battle", "http-battle");
-    const createRes = await post({ type: "CreateWorld", seed, size: "small" });
-    expect(createRes.status).toBe(200);
-    const { events } = (await createRes.json()) as { events: { type: string; worldId: string }[] };
-    const worldId = events.find((e) => e.type === "WorldCreated")!.worldId;
-    const battle = map.events.find((e) => e.kind === "battle")!;
-
-    await walkTo(worldId, map, map.spawn, battle);
-
-    const resolveRes = await post({ type: "ResolveEvent", worldId, eventId: battle.id });
-    expect(resolveRes.status).toBe(200);
-    const started = ((await resolveRes.json()) as { events: CombatStartedEvent[] }).events.find(
-      (e) => e.type === "CombatStarted",
-    )!;
+    const { worldId, started } = await startSurvivableBattle("http-battle");
     expect(started.combatId).toBeDefined();
     expect(started.worldId).toBe(worldId);
     expect(started.state).toBe("actor_turn");

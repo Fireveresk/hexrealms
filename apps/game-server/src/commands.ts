@@ -22,6 +22,8 @@ import {
   Rng,
   PERKS,
   perkById,
+  itemById,
+  EQUIP_SLOTS,
   type CombatAction,
 } from "@hexrealms/game-domain";
 import type {
@@ -239,6 +241,22 @@ export class CommandHandler {
           deduplicated: false,
         };
       }
+      case "EquipItem": {
+        const owned = await this.ownedWorld(command.worldId, playerId);
+        if (!("state" in owned)) return owned;
+        const { state } = owned;
+        const item = itemById(command.itemId);
+        if (!item || !state.inventory.items.includes(command.itemId)) {
+          return reject("item_not_found", "предмет не найден в инвентаре");
+        }
+        const before = this.store.getEvents(state.worldId).length;
+        await this.store.equipItem(state, command.itemId, item.slot);
+        return {
+          ok: true,
+          events: this.store.getEvents(state.worldId).slice(before) as DomainEvent[],
+          deduplicated: false,
+        };
+      }
       case "SubmitCombatAction": {
         const entry = this.store.getCombat(command.combatId);
         const entryWorld = entry ? await this.store.get(entry.worldId) : undefined;
@@ -273,6 +291,9 @@ export class CommandHandler {
       name: this.theme().playerName,
       level: levelForExperience(state.experience),
       perkIds: [...state.hero.perks],
+      equipmentIds: EQUIP_SLOTS.map((s) => state.inventory.equipment[s]).filter(
+        (id): id is string => id !== null,
+      ),
     }, enemies);
 
     const entry: CombatEntry = {

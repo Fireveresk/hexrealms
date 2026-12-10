@@ -35,6 +35,13 @@ export interface WorldSnapshot {
   memberIds: string[];
   /** Герой (issue 4); опционально — старые снапшоты без героя валидны. */
   hero?: { perks: string[]; pendingPerkChoice: boolean } | undefined;
+  /** Инвентарь (issue 5); опционально — старые снапшоты валидны. */
+  inventory?:
+    | {
+        items: string[];
+        equipment: { weapon: string | null; armor: string | null; accessory: string | null };
+      }
+    | undefined;
   /** Сколько событий журнала уже учтено в снапшоте. */
   eventCount: number;
 }

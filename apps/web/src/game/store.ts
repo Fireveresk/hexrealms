@@ -274,6 +274,18 @@ export function createGameStore({ api }: StoreDeps) {
       }
     },
 
+    /** Экипировать предмет (issue 5). */
+    async equipItem(itemId: string): Promise<void> {
+      if (!state.worldId) return;
+      try {
+        const events = await api.command({ type: "EquipItem", worldId: state.worldId, itemId });
+        for (const e of events) await handleServerEvent(e);
+        await refreshView();
+      } catch (err) {
+        set({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
     clearError(): void {
       set({ error: null });
     },

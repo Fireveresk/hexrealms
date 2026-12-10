@@ -7,6 +7,7 @@
  */
 import { Rng, hashSeed } from "./rng.js";
 import { applyPerks } from "./hero.js";
+import { applyEquipment } from "./items.js";
 
 export type CombatPhase =
   | "created"
@@ -92,7 +93,14 @@ export function enemyStats(tier: 1 | 2 | 3): {
   };
 }
 
-export interface PlayerInput { id: string; name: string; level: number; perkIds?: string[] }
+export interface PlayerInput {
+  id: string;
+  name: string;
+  level: number;
+  perkIds?: string[];
+  /** Экипированные предметы (issue 5): модификаторы поверх базы и перков. */
+  equipmentIds?: string[];
+}
 export interface EnemyInput { name: string; tier: 1 | 2 | 3 }
 
 /** POWER_STRIKE: множитель урона и перезарядка в раундах. */
@@ -100,7 +108,8 @@ export const POWER_STRIKE = { abilityId: "power_strike", multiplier: 1.6, cooldo
 const POISON = { chance: 0.35, power: 2, rounds: 3 };
 
 export function createCombat(seed: string, player: PlayerInput, enemies: EnemyInput[]): Combat {
-  const p = playerStats(player.level, player.perkIds ?? []);
+  const base = playerStats(player.level, player.perkIds ?? []);
+  const p = player.equipmentIds?.length ? applyEquipment(base, player.equipmentIds) : base;
   const playerCombatant: Combatant = {
     id: "player",
     name: player.name,

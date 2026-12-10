@@ -143,6 +143,17 @@ export const ChoosePerkCommandSchema = z
   .strict();
 export type ChoosePerkCommand = z.infer<typeof ChoosePerkCommandSchema>;
 
+/** Экипировать предмет (issue 5): itemId — из инвентаря мира. */
+export const EquipItemCommandSchema = z
+  .object({
+    type: z.literal("EquipItem"),
+    commandId: z.string().uuid().optional(),
+    worldId: z.string().uuid(),
+    itemId: z.string().min(1),
+  })
+  .strict();
+export type EquipItemCommand = z.infer<typeof EquipItemCommandSchema>;
+
 export const CommandSchema = z.discriminatedUnion("type", [
   CreateWorldCommandSchema,
   MoveToCommandSchema,
@@ -152,6 +163,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
   SubmitCombatActionCommandSchema,
   InviteToPartyCommandSchema,
   ChoosePerkCommandSchema,
+  EquipItemCommandSchema,
 ]);
 export type Command = z.infer<typeof CommandSchema>;
 
@@ -359,6 +371,31 @@ export const PerkChosenEventSchema = z
   .strict();
 export type PerkChosenEvent = z.infer<typeof PerkChosenEventSchema>;
 
+/** Предмет получен (issue 5): дроп с сокровищ/сундуков, детерминированный. */
+export const ItemGainedEventSchema = z
+  .object({
+    type: z.literal("ItemGained"),
+    worldId: z.string().uuid(),
+    playerId: z.string().uuid(),
+    itemId: z.string().min(1),
+    occurredAt: z.string(),
+  })
+  .strict();
+export type ItemGainedEvent = z.infer<typeof ItemGainedEventSchema>;
+
+/** Предмет экипирован (issue 5): занимает свой слот, замещая прежний. */
+export const ItemEquippedEventSchema = z
+  .object({
+    type: z.literal("ItemEquipped"),
+    worldId: z.string().uuid(),
+    playerId: z.string().uuid(),
+    itemId: z.string().min(1),
+    slot: z.enum(["weapon", "armor", "accessory"]),
+    occurredAt: z.string(),
+  })
+  .strict();
+export type ItemEquippedEvent = z.infer<typeof ItemEquippedEventSchema>;
+
 export const DomainEventSchema = z.discriminatedUnion("type", [
   WorldCreatedEventSchema,
   HexEnteredEventSchema,
@@ -370,6 +407,8 @@ export const DomainEventSchema = z.discriminatedUnion("type", [
   PartyMemberAddedEventSchema,
   PerkChoiceOfferedEventSchema,
   PerkChosenEventSchema,
+  ItemGainedEventSchema,
+  ItemEquippedEventSchema,
 ]);
 export type DomainEvent = z.infer<typeof DomainEventSchema>;
 
@@ -418,6 +457,15 @@ export const WorldViewSchema = z
       perks: z.array(z.string()),
       pendingPerkChoice: z.boolean(),
     }),
+    /** Инвентарь (issue 5): предметы мира и текущая экипировка по слотам. */
+    inventory: z.object({
+      items: z.array(z.string()),
+      equipment: z.object({
+        weapon: z.string().nullable(),
+        armor: z.string().nullable(),
+        accessory: z.string().nullable(),
+      }),
+    }),
   })
   .strict();
 export type WorldView = z.infer<typeof WorldViewSchema>;
@@ -443,6 +491,7 @@ export const CommandRejectionSchema = z
       "already_member",
       "no_pending_perk",
       "invalid_perk",
+      "item_not_found",
       "unauthorized",
     ]),
     message: z.string(),

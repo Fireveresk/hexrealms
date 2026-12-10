@@ -20,6 +20,8 @@ import type {
   WorldSize,
   WorldView,
 } from "@hexrealms/game-contracts";
+import type { EquipSlot } from "@hexrealms/game-domain";
+import { ITEMS } from "@hexrealms/game-domain";
 import { MemoryPersistence, type Persistence, type WorldSnapshot } from "./persistence/index.js";
 
 /** Радиус обзора: гексы вокруг игрока со статусом visible. */
@@ -66,6 +68,11 @@ export interface WorldState {
   experience: number;
   /** Герой (issue 4): выбранные усиления + флаг ожидающего выбора. */
   hero: { perks: string[]; pendingPerkChoice: boolean };
+  /** Инвентарь (issue 5): предметы (id из библиотеки домена) и экипировка. */
+  inventory: {
+    items: string[];
+    equipment: { weapon: string | null; armor: string | null; accessory: string | null };
+  };
 }
 
 export type Listener = (event: DomainEvent) => void;
@@ -144,6 +151,12 @@ export class WorldStore {
       hero: snap.hero
         ? { perks: [...snap.hero.perks], pendingPerkChoice: snap.hero.pendingPerkChoice }
         : { perks: [], pendingPerkChoice: false },
+      inventory: snap.inventory
+        ? {
+            items: [...snap.inventory.items],
+            equipment: { ...snap.inventory.equipment },
+          }
+        : { items: [], equipment: { weapon: null, armor: null, accessory: null } },
     };
     // Доматываем события, произошедшие после снапшота.
     for (const event of log.slice(snap.eventCount)) {
@@ -176,6 +189,7 @@ export class WorldStore {
       gold: 0,
       experience: 0,
       hero: { perks: [], pendingPerkChoice: false },
+      inventory: { items: [], equipment: { weapon: null, armor: null, accessory: null } },
     };
     this.logs.set(worldId, []);
     this.states.set(worldId, state);
@@ -270,6 +284,10 @@ export class WorldStore {
       experience: state.experience,
       memberIds: [...state.memberIds],
       hero: { perks: [...state.hero.perks], pendingPerkChoice: state.hero.pendingPerkChoice },
+      inventory: {
+        items: [...state.inventory.items],
+        equipment: { ...state.inventory.equipment },
+      },
       eventCount: this.logs.get(state.worldId)?.length ?? 0,
     };
   }
@@ -328,6 +346,13 @@ export class WorldStore {
       },
       occurredAt: new Date().toISOString(),
     });
+    // Дроп предмета (issue 5): сокровища и сундуки дают экипировку.
+    if (kind === "treasure" || kind === "chest") {
+      const item = ITEMS[h % ITEMS.length]!;
+      if (!state.inventory.items.includes(item.id)) {
+        await this.grantItem(state, item.id);
+      }
+    }
     await this.saveSnapshot(state);
   }
 
@@ -353,6 +378,33 @@ export class WorldStore {
       worldId: state.worldId,
       playerId: state.playerId,
       perkId,
+      occurredAt: new Date().toISOString(),
+    });
+    await this.saveSnapshot(state);
+  }
+
+  /** Дать предмет (issue 5); эмитит ItemGained. */
+  async grantItem(state: WorldState, itemId: string): Promise<void> {
+    if (!state.inventory.items.includes(itemId)) state.inventory.items.push(itemId);
+    await this.emit(state.worldId, {
+      type: "ItemGained",
+      worldId: state.worldId,
+      playerId: state.playerId,
+      itemId,
+      occurredAt: new Date().toISOString(),
+    });
+    await this.saveSnapshot(state);
+  }
+
+  /** Экипировать предмет (issue 5); эмитит ItemEquipped. */
+  async equipItem(state: WorldState, itemId: string, slot: EquipSlot): Promise<void> {
+    state.inventory.equipment[slot] = itemId;
+    await this.emit(state.worldId, {
+      type: "ItemEquipped",
+      worldId: state.worldId,
+      playerId: state.playerId,
+      itemId,
+      slot,
       occurredAt: new Date().toISOString(),
     });
     await this.saveSnapshot(state);
@@ -423,6 +475,7 @@ export class WorldStore {
       dungeonRun: null,
       gold: 0,
       hero: { perks: [], pendingPerkChoice: false },
+      inventory: { items: [], equipment: { weapon: null, armor: null, accessory: null } },
       experience: 0,
     };
     for (const event of log) {
@@ -480,6 +533,14 @@ function applyEvent(state: WorldState, event: DomainEvent): void {
         state.hero.perks.push(event.perkId);
       }
       state.hero.pendingPerkChoice = false;
+      break;
+    case "ItemGained":
+      if (!state.inventory.items.includes(event.itemId)) {
+        state.inventory.items.push(event.itemId);
+      }
+      break;
+    case "ItemEquipped":
+      state.inventory.equipment[event.slot] = event.itemId;
       break;
     default:
       break;
@@ -550,6 +611,10 @@ export function buildWorldView(state: WorldState): WorldView {
     hero: {
       perks: [...state.hero.perks],
       pendingPerkChoice: state.hero.pendingPerkChoice,
+    },
+    inventory: {
+      items: [...state.inventory.items],
+      equipment: { ...state.inventory.equipment },
     },
   };
 }

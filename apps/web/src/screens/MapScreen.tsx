@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import Phaser from "phaser";
 import type { Terrain, WorldEventKind } from "@hexrealms/game-domain";
+import { itemById, type EquipSlot } from "@hexrealms/game-domain";
 import { gameStore, useGameStore } from "../game/store.js";
 import { eventAtPlayer } from "../game/moves.js";
 import { WorldScene, type WorldSceneEvents } from "../phaser/WorldScene.js";
@@ -18,6 +19,12 @@ interface SelectedHex {
 }
 
 // Подписи действий — из словаря активного пака (issue 3).
+const SLOT_LABELS: Record<EquipSlot, string> = {
+  weapon: "оружие",
+  armor: "броня",
+  accessory: "аксессуар",
+};
+
 const EVENT_ACTION_LABELS: Record<WorldEventKind, string> = {
   battle: theme.ui["action.battle"]!,
   dungeon: theme.ui["action.dungeon"]!,
@@ -94,6 +101,35 @@ export function MapScreen() {
           data-testid="hex-info"
         >
           гекс [{selected.q}, {selected.r}] · {selected.terrain} · {selected.fog}
+        </div>
+      )}
+
+      {/* Инвентарь (issue 5): предметы и экипировка по слотам. */}
+      {view && view.inventory.items.length > 0 && (
+        <div
+          className="absolute right-2 bottom-2 flex flex-col gap-1 rounded-lg bg-slate-900/85 px-3 py-2 text-xs border border-slate-700"
+          data-testid="inventory"
+        >
+          <p className="font-semibold text-slate-300">Инвентарь</p>
+          {view.inventory.items.map((id) => {
+            const item = itemById(id);
+            if (!item) return null;
+            const equipped =
+              view.inventory.equipment[item.slot] === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                disabled={equipped}
+                onClick={() => void gameStore.equipItem(id)}
+                className="rounded bg-slate-800 px-2 py-1 text-left text-slate-200 active:bg-slate-700 disabled:opacity-50"
+                data-testid={`item-${id}`}
+              >
+                {equipped ? "✓ " : ""}
+                {item.name} ({SLOT_LABELS[item.slot]})
+              </button>
+            );
+          })}
         </div>
       )}
 

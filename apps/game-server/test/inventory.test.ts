@@ -1,0 +1,133 @@
+/**
+ * Инвентарь/экипировка (Sprint 2, issue 5): дроп с сокровищ/сундуков,
+ * экипировка по слотам, влияние на статы боя, персистентность и отказы.
+ */
+import { describe, expect, it } from "vitest";
+import {
+  generateWorld,
+  itemById,
+  type WorldEventKind,
+} from "@hexrealms/game-domain";
+import { CommandHandler } from "../src/commands.js";
+import { MemoryPersistence } from "../src/persistence/index.js";
+import { WorldStore, type WorldState } from "../src/store.js";
+
+/** Детерминированно подбирает сид, в котором есть событие нужного вида. */
+function seedWithEvent(kind: WorldEventKind): string {
+  for (let i = 0; i < 100; i++) {
+    const seed = `inv-${kind}-${i}`;
+    const map = generateWorld(seed, { size: "medium" });
+    if (map.events.some((e) => e.kind === kind)) return seed;
+  }
+  throw new Error(`нет сида с kind=${kind}`);
+}
+
+async function setup(seed: string): Promise<{
+  handler: CommandHandler;
+  store: WorldStore;
+  persistence: MemoryPersistence;
+  state: WorldState;
+}> {
+  const persistence = new MemoryPersistence();
+  const store = new WorldStore(persistence);
+  const handler = new CommandHandler(store);
+  const state = await store.createWorld("hero", seed, "medium");
+  return { handler, store, persistence, state };
+}
+
+/** Стоит на гексе события и разрешает его; возвращает события ответа. */
+async function resolveAt(
+  ctx: Awaited<ReturnType<typeof setup>>,
+  kind: WorldEventKind,
+): Promise<{ eventId: string; events: Array<{ type: string; itemId?: string }> }> {
+  const event = ctx.state.map.events.find((e) => e.kind === kind && ctx.state.pendingEvents.has(e.id))!;
+  expect(event, `событие kind=${kind} должно существовать`).toBeDefined();
+  ctx.state.playerPosition = { q: event.q, r: event.r };
+  const r = await ctx.handler.execute(
+    { type: "ResolveEvent", worldId: ctx.state.worldId, eventId: event.id },
+    "hero",
+  );
+  expect(r.ok).toBe(true);
+  if (!r.ok) throw new Error("ResolveEvent отклонён");
+  return { eventId: event.id, events: r.events as Array<{ type: string; itemId?: string }> };
+}
+
+describe("инвентарь (issue 5)", () => {
+  it("treasure/chest дают предмет: ItemGained + инвентарь в проекции", async () => {
+    for (const kind of ["treasure", "chest"] as const) {
+      const ctx = await setup(seedWithEvent(kind));
+      const { events } = await resolveAt(ctx, kind);
+      const gained = events.find((e) => e.type === "ItemGained");
+      expect(gained).toBeDefined();
+      expect(gained!.itemId).toBeDefined();
+      expect(ctx.state.inventory.items).toContain(gained!.itemId);
+      expect(itemById(gained!.itemId!)).toBeDefined();
+    }
+  });
+
+  it("battle НЕ даёт предмет (только золото/опыт)", async () => {
+    const ctx = await setup(seedWithEvent("battle"));
+    const { events } = await resolveAt(ctx, "battle");
+    // battle разрешается в CombatStarted, не в EventResolved.
+    expect(events.some((e) => e.type === "ItemGained")).toBe(false);
+    expect(ctx.state.inventory.items).toEqual([]);
+  });
+
+  it("экипировка: EquipItem → ItemEquipped, слот занят, замена работает", async () => {
+    const ctx = await setup(seedWithEvent("treasure"));
+    const { events } = await resolveAt(ctx, "treasure");
+    const itemId = events.find((e) => e.type === "ItemGained")!.itemId!;
+    const slot = itemById(itemId)!.slot;
+
+    const missing = await ctx.handler.execute(
+      { type: "EquipItem", worldId: ctx.state.worldId, itemId: "chainmail" },
+      "hero",
+    );
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.rejection.code).toBe("item_not_found");
+
+    const r = await ctx.handler.execute(
+      { type: "EquipItem", worldId: ctx.state.worldId, itemId },
+      "hero",
+    );
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.events.some((e) => e.type === "ItemEquipped")).toBe(true);
+    expect(ctx.state.inventory.equipment[slot]).toBe(itemId);
+
+    // Дать второй предмет принудительно (в тесте допустимо) и заменить.
+    await ctx.store.grantItem(ctx.state, "chainmail");
+    const r2 = await ctx.handler.execute(
+      { type: "EquipItem", worldId: ctx.state.worldId, itemId: "chainmail" },
+      "hero",
+    );
+    expect(r2.ok).toBe(true);
+    expect(ctx.state.inventory.equipment.armor).toBe("chainmail");
+
+    // Replay: экипировка восстановлена из персистентности.
+    const store2 = new WorldStore(ctx.persistence);
+    const restored = (await store2.get(ctx.state.worldId))!;
+    expect(restored.inventory.equipment.armor).toBe("chainmail");
+    expect(restored.inventory.items).toContain(itemId);
+  });
+
+  it("экипировка меняет статы в бою", async () => {
+    const ctx = await setup(seedWithEvent("battle"));
+    await ctx.store.grantItem(ctx.state, "rusty-sword");
+    await ctx.store.equipItem(ctx.state, "rusty-sword", "weapon");
+
+    const battle = ctx.state.map.events.find((e) => e.kind === "battle")!;
+    ctx.state.playerPosition = { q: battle.q, r: battle.r };
+    const r = await ctx.handler.execute(
+      { type: "ResolveEvent", worldId: ctx.state.worldId, eventId: battle.id },
+      "hero",
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const started = r.events.find((e) => e.type === "CombatStarted");
+    if (!started || !("combatId" in started)) throw new Error("CombatStarted не пришёл");
+    const entry = ctx.store.getCombat(started.combatId as string)!;
+    const player = entry.combat.actors.find((a) => a.id === "player")!;
+    // Уровень 1: атака 5; ржавый меч +2 → 7.
+    expect(player.attack).toBe(7);
+  });
+});

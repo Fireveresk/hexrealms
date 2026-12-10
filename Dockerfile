@@ -15,7 +15,7 @@ WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@10.34.9 --activate
 
 # Сначала манифесты — слой зависимостей кэшируется отдельно от исходников.
-COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json tsconfig.base.json ./
 COPY packages ./packages
 COPY apps/game-server ./apps/game-server
 RUN pnpm install --frozen-lockfile

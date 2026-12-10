@@ -23,11 +23,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Boundary check + typecheck
-        run: pnpm check
-
+      # Сначала сборка: typecheck пакетов резолвит типы workspace-зависимостей
+      # через их dist, которого в свежем окружении ещё нет.
       - name: Build all packages
         run: pnpm -r build
+
+      - name: Boundary check + typecheck
+        run: pnpm check
 
       - name: "Bundle budget (issue 21: ≤ 2.5 MB initial JS)"
         run: pnpm --filter @hexrealms/web check:bundle

@@ -1,0 +1,22 @@
+{
+  "name": "@hexrealms/web",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@hexrealms/game-domain": "workspace:*",
+    "phaser": "^4.3.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.2",
+    "typescript": "^5.7.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.0.5"
+  }
+}

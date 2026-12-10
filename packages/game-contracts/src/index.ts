@@ -239,6 +239,18 @@ export type CombatActionResolvedEvent = z.infer<typeof CombatActionResolvedEvent
 // Бой (issue 16): проекция и событие старта
 // ---------------------------------------------------------------------------
 
+/** Умение бойца в проекции боя (issue 19): готовность считает сервер. */
+export const CombatAbilityViewSchema = z
+  .object({
+    abilityId: z.string(),
+    name: z.string(),
+    cooldownRounds: z.number().int().positive(),
+    /** Сколько раундов осталось до готовности (0 — умение доступно). */
+    remainingRounds: z.number().int().nonnegative(),
+  })
+  .strict();
+export type CombatAbilityView = z.infer<typeof CombatAbilityViewSchema>;
+
 export const CombatActorViewSchema = z
   .object({
     id: z.string(),
@@ -246,6 +258,7 @@ export const CombatActorViewSchema = z
     side: z.enum(["player", "enemy"]),
     hp: z.number().int(),
     maxHp: z.number().int(),
+    abilities: z.array(CombatAbilityViewSchema),
   })
   .strict();
 export type CombatActorView = z.infer<typeof CombatActorViewSchema>;
@@ -341,6 +354,8 @@ export const CommandRejectionSchema = z
       "event_not_found",
       "out_of_range",
       "combat_not_found",
+      "unknown_ability",
+      "target_not_found",
       "unauthorized",
     ]),
     message: z.string(),

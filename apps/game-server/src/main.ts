@@ -7,10 +7,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
-import { CommandSchema, PROTOCOL_VERSION, type CombatView } from "@hexrealms/game-contracts";
-import { currentActor } from "@hexrealms/game-domain";
+import { CommandSchema, PROTOCOL_VERSION } from "@hexrealms/game-contracts";
 import { CommandHandler } from "./commands.js";
-import { WorldStore, buildWorldView, type CombatEntry } from "./store.js";
+import { buildCombatView } from "./combat-projection.js";
+import { WorldStore, buildWorldView } from "./store.js";
 import { AuthError, verifyJwt, type VerifyOptions } from "./auth/jwt.js";
 import { createJwksClient, type FetchLike } from "./auth/jwks.js";
 import {
@@ -44,25 +44,6 @@ export const ANON_PLAYER_ID = "00000000-0000-0000-0000-000000000000";
 export interface AuthContext {
   playerId: string;
   claims: Record<string, unknown>;
-}
-
-/** Проекция активного боя для клиента (issues 14–16). */
-function buildCombatView(entry: CombatEntry): CombatView {
-  return {
-    combatId: entry.combatId,
-    worldId: entry.worldId,
-    state: entry.combat.phase,
-    round: entry.combat.round,
-    actors: entry.combat.actors.map((a) => ({
-      id: a.id,
-      name: a.name,
-      side: a.side,
-      hp: a.hp,
-      maxHp: a.maxHp,
-    })),
-    currentActorId: currentActor(entry.combat)?.id ?? null,
-    log: entry.combat.log,
-  };
 }
 
 function bearerToken(req: IncomingMessage): string | null {

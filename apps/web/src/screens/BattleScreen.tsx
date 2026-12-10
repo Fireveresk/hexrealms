@@ -1,7 +1,9 @@
 /**
- * Экран боя (issues 17/19): базовая версия — актёры с HP, лог,
- * атака/отступление. Выбор способностей и подсветка-анимации — issue 19.
+ * Экран боя (issues 17/19): актёры с HP и подсветкой урона, выбор действия
+ * (атака / умение с перезарядкой / отступление), лог, панель результата
+ * с наградами и возвратом на карту. Полноценные анимации — фаза 3.
  */
+import { useEffect, useRef, useState } from "react";
 import { gameStore, useGameStore } from "../game/store.js";
 
 const STATE_LABELS: Record<string, string> = {
@@ -11,8 +13,39 @@ const STATE_LABELS: Record<string, string> = {
   retreat: "отступление",
 };
 
+const OUTCOME_TITLES: Record<string, string> = {
+  victory: "Победа!",
+  defeat: "Поражение…",
+  retreat: "Вы отступили",
+};
+
 export function BattleScreen() {
-  const { combat } = useGameStore();
+  const { combat, lastCombatRewards } = useGameStore();
+  // id бойцов, потерявших HP с последней проекции: ключ — длина лога,
+  // чтобы вспышка перезапускалась на каждом новом событии.
+  const [flash, setFlash] = useState<Record<string, number>>({});
+  const prevHpRef = useRef<Map<string, number> | null>(null);
+
+  useEffect(() => {
+    if (!combat) {
+      prevHpRef.current = null;
+      return;
+    }
+    const prev = prevHpRef.current;
+    const next = new Map<string, number>();
+    const hits: Record<string, number> = {};
+    let changed = false;
+    for (const actor of combat.actors) {
+      const before = prev?.get(actor.id);
+      if (before !== undefined && actor.hp < before) {
+        hits[actor.id] = combat.log.length;
+        changed = true;
+      }
+      next.set(actor.id, actor.hp);
+    }
+    prevHpRef.current = next;
+    if (changed) setFlash((f) => ({ ...f, ...hits }));
+  }, [combat]);
 
   if (!combat) {
     return (
@@ -27,6 +60,7 @@ export function BattleScreen() {
   }
 
   const terminal = combat.state === "victory" || combat.state === "defeat" || combat.state === "retreat";
+  const player = combat.actors.find((a) => a.side === "player");
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-3 p-3 overflow-y-auto" data-testid="battle-screen">
@@ -45,7 +79,9 @@ export function BattleScreen() {
               actor.side === "player"
                 ? "border-sky-800 bg-sky-950/40"
                 : "border-rose-900 bg-rose-950/30"
-            } ${combat.currentActorId === actor.id ? "ring-2 ring-amber-400/70" : ""}`}
+            } ${combat.currentActorId === actor.id ? "ring-2 ring-amber-400/70" : ""} ${
+              flash[actor.id] === combat.log.length ? "hp-flash" : ""
+            }`}
             data-testid={`actor-${actor.id}`}
           >
             <div className="flex justify-between text-sm">
@@ -67,19 +103,55 @@ export function BattleScreen() {
         ))}
       </div>
 
-      {!terminal && (
-        <div className="flex gap-2">
+      {terminal ? (
+        <div
+          className="rounded-lg border border-slate-700 bg-slate-900/70 p-3 flex flex-col gap-2"
+          data-testid="combat-result"
+        >
+          <p className="text-sm font-semibold">{OUTCOME_TITLES[combat.state] ?? combat.state}</p>
+          {combat.state === "victory" && lastCombatRewards && (
+            <p className="text-xs text-amber-300" data-testid="combat-rewards">
+              Награды: +{lastCombatRewards.gold} золота, +{lastCombatRewards.experience} опыта
+            </p>
+          )}
           <button
             type="button"
-            className="flex-1 rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white active:bg-amber-700"
-            onClick={() => void gameStore.attack()}
-            data-testid="attack-button"
+            className="rounded-lg bg-sky-700 px-4 py-2 text-sm font-medium text-white active:bg-sky-800"
+            onClick={() => gameStore.closeCombat()}
+            data-testid="back-to-map"
           >
-            Атака
+            К карте
           </button>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2">
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="flex-1 rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white active:bg-amber-700"
+              onClick={() => void gameStore.attack()}
+              data-testid="attack-button"
+            >
+              Атака
+            </button>
+            {player?.abilities.map((ability) => (
+              <button
+                key={ability.abilityId}
+                type="button"
+                disabled={ability.remainingRounds > 0}
+                className="flex-1 rounded-lg bg-violet-700 px-4 py-2 text-sm font-medium text-white active:bg-violet-800 disabled:opacity-40"
+                onClick={() => void gameStore.useAbility(ability.abilityId)}
+                data-testid={`ability-${ability.abilityId}`}
+              >
+                {ability.remainingRounds > 0
+                  ? `${ability.name} · ${ability.remainingRounds} раунд.`
+                  : ability.name}
+              </button>
+            ))}
+          </div>
           <button
             type="button"
-            className="flex-1 rounded-lg bg-slate-700 px-4 py-2 text-sm font-medium text-slate-200 active:bg-slate-600"
+            className="rounded-lg bg-slate-700 px-4 py-2 text-sm font-medium text-slate-200 active:bg-slate-600"
             onClick={() => void gameStore.retreat()}
             data-testid="retreat-button"
           >

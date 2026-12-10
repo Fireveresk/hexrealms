@@ -23,3 +23,17 @@ body {
   display: flex;
   flex-direction: column;
 }
+
+/* Подсветка урона (issue 19): вспышка карточки бойца при потере HP.
+   Перезапуск — сменой ключом анимации на длину лога боя. */
+@keyframes hp-flash {
+  0% {
+    filter: brightness(2);
+  }
+  100% {
+    filter: brightness(1);
+  }
+}
+.hp-flash {
+  animation: hp-flash 0.5s ease-out;
+}

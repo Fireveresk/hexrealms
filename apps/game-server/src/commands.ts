@@ -22,6 +22,7 @@ import type {
   DomainEvent,
 } from "@hexrealms/game-contracts";
 import { worldScopeKey } from "./persistence/index.js";
+import { toCombatActorView } from "./combat-projection.js";
 import { WorldStore, type CombatEntry, type WorldState } from "./store.js";
 
 export type CommandResult =
@@ -226,13 +227,7 @@ export class CommandHandler {
       playerId: state.playerId,
       state: entry.combat.phase,
       round: entry.combat.round,
-      actors: entry.combat.actors.map((a) => ({
-        id: a.id,
-        name: a.name,
-        side: a.side,
-        hp: a.hp,
-        maxHp: a.maxHp,
-      })),
+      actors: entry.combat.actors.map((a) => toCombatActorView(a, entry.combat.round)),
       occurredAt: new Date().toISOString(),
     };
     return { ok: true, events: [started], deduplicated: false };
@@ -292,12 +287,10 @@ export class CommandHandler {
     }
 
     // Ход игрока.
-    let result = submitCombatAction(entry.combat, "player", domainAction);
+    const result = submitCombatAction(entry.combat, "player", domainAction);
     if (!result.ok) {
-      return reject(
-        result.code === "not_your_turn" ? "not_your_turn" : "invalid_state_transition",
-        result.message,
-      );
+      // Коды домена совместимы с CommandRejection — прокидываем как есть.
+      return reject(result.code, result.message);
     }
     entry.combat = result.combat;
 

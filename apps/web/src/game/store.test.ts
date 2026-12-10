@@ -4,11 +4,44 @@
  * API и localStorage подменяются фейками.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Command, DomainEvent, WorldView } from "@hexrealms/game-contracts";
+import type { CombatView, Command, DomainEvent, WorldView } from "@hexrealms/game-contracts";
 import { createGameStore, type GameStore } from "./store.js";
 import type { GameApi } from "../api/client.js";
 
 const WORLD_ID = "11111111-2222-4333-8444-555555555555";
+const COMBAT_ID = "00000000-0000-4000-8000-000000000000";
+
+function makeCombat(overrides: Partial<CombatView> = {}): CombatView {
+  return {
+    combatId: COMBAT_ID,
+    worldId: WORLD_ID,
+    state: "actor_turn",
+    round: 1,
+    actors: [
+      {
+        id: "player",
+        name: "Герой",
+        side: "player",
+        hp: 30,
+        maxHp: 30,
+        abilities: [
+          { abilityId: "power_strike", name: "Мощный удар", cooldownRounds: 3, remainingRounds: 0 },
+        ],
+      },
+      {
+        id: "enemy-1",
+        name: "Гоблин 1",
+        side: "enemy",
+        hp: 12,
+        maxHp: 12,
+        abilities: [],
+      },
+    ],
+    currentActorId: "player",
+    log: ["Бой начался"],
+    ...overrides,
+  };
+}
 
 function makeView(overrides: Partial<WorldView> = {}): WorldView {
   return {
@@ -31,6 +64,7 @@ class FakeApi implements GameApi {
   commands: Command[] = [];
   failViewOnce = false;
   created: string[] = [];
+  combatView: CombatView | null = null;
 
   async createWorld(seed: string) {
     this.created.push(seed);
@@ -65,7 +99,7 @@ class FakeApi implements GameApi {
     return view;
   }
   async getCombat() {
-    return null;
+    return this.combatView;
   }
   eventsUrl() {
     return "ws://localhost:9/v1/events";
@@ -130,9 +164,10 @@ describe("game store", () => {
 
   it("CombatStarted по WS переключает экран на бой", async () => {
     await store.init();
+    api.combatView = makeCombat();
     const event: DomainEvent = {
       type: "CombatStarted",
-      combatId: "00000000-0000-4000-8000-000000000000",
+      combatId: COMBAT_ID,
       worldId: WORLD_ID,
       playerId: "00000000-0000-0000-0000-000000000000",
       state: "actor_turn",
@@ -142,6 +177,72 @@ describe("game store", () => {
     };
     await store.dispatchServerEvent(event);
     expect(store.getSnapshot().screen).toBe("battle");
+  });
+
+  it("useAbility шлёт команду способности (issue 19)", async () => {
+    await store.init();
+    api.combatView = makeCombat();
+    await store.dispatchServerEvent({
+      type: "CombatStarted",
+      combatId: COMBAT_ID,
+      worldId: WORLD_ID,
+      playerId: "00000000-0000-0000-0000-000000000000",
+      state: "actor_turn",
+      round: 1,
+      actors: [],
+      occurredAt: new Date().toISOString(),
+    });
+    await store.useAbility("power_strike");
+    expect(api.commands.at(-1)).toMatchObject({
+      type: "SubmitCombatAction",
+      combatId: COMBAT_ID,
+      action: { kind: "ability", abilityId: "power_strike" },
+    });
+  });
+
+  it("награды из CombatActionResolved сохраняются для экрана результата (issue 19)", async () => {
+    await store.init();
+    api.combatView = makeCombat();
+    await store.dispatchServerEvent({
+      type: "CombatStarted",
+      combatId: COMBAT_ID,
+      worldId: WORLD_ID,
+      playerId: "00000000-0000-0000-0000-000000000000",
+      state: "actor_turn",
+      round: 1,
+      actors: [],
+      occurredAt: new Date().toISOString(),
+    });
+    await store.dispatchServerEvent({
+      type: "CombatActionResolved",
+      combatId: COMBAT_ID,
+      state: "victory",
+      actorId: "player",
+      log: ["победа"],
+      rewards: { gold: 25, experience: 40 },
+      occurredAt: new Date().toISOString(),
+    });
+    expect(store.getSnapshot().lastCombatRewards).toEqual({ gold: 25, experience: 40 });
+  });
+
+  it("closeCombat возвращает на карту и очищает бой (issue 19)", async () => {
+    await store.init();
+    api.combatView = makeCombat();
+    await store.dispatchServerEvent({
+      type: "CombatStarted",
+      combatId: COMBAT_ID,
+      worldId: WORLD_ID,
+      playerId: "00000000-0000-0000-0000-000000000000",
+      state: "actor_turn",
+      round: 1,
+      actors: [],
+      occurredAt: new Date().toISOString(),
+    });
+    store.setScreen("battle");
+    store.closeCombat();
+    const snap = store.getSnapshot();
+    expect(snap.screen).toBe("map");
+    expect(snap.combat).toBeNull();
   });
 
   it("HexEntered по WS обновляет проекцию", async () => {

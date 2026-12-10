@@ -286,4 +286,59 @@ describe("issues 15–16 через HTTP: данж и бой", () => {
     expect(acted.combatId).toBe(started.combatId);
     expect(acted.log.length).toBeGreaterThan(0);
   });
+
+  it("issue 19: умение power_strike в проекции, перезарядка после применения", async () => {
+    const { seed, map } = seedWithEvent("battle", "ability");
+    const createRes = await post({ type: "CreateWorld", seed, size: "small" });
+    expect(createRes.status).toBe(200);
+    const { events } = (await createRes.json()) as { events: { type: string; worldId: string }[] };
+    const worldId = events.find((e) => e.type === "WorldCreated")!.worldId;
+    const battle = map.events.find((e) => e.kind === "battle")!;
+
+    await walkTo(worldId, map, map.spawn, battle);
+
+    const resolveRes = await post({ type: "ResolveEvent", worldId, eventId: battle.id });
+    expect(resolveRes.status).toBe(200);
+    const started = ((await resolveRes.json()) as { events: CombatStartedEvent[] }).events.find(
+      (e) => e.type === "CombatStarted",
+    )!;
+    const hero = started.actors.find((a) => a.side === "player")!;
+    // Герой стартует с доступным Мощным ударом; у врагов умений нет.
+    expect(hero.abilities).toEqual([
+      { abilityId: "power_strike", name: "Мощный удар", cooldownRounds: 3, remainingRounds: 0 },
+    ]);
+    expect(started.actors.filter((a) => a.side === "enemy").every((a) => a.abilities.length === 0)).toBe(true);
+
+    // Неизвестное умение — отдельный код отказа (до того, как бой мог закончиться).
+    const unknownRes = await post({
+      type: "SubmitCombatAction",
+      combatId: started.combatId,
+      action: { kind: "ability", abilityId: "no_such_ability" },
+    });
+    expect(unknownRes.status).toBe(422);
+    expect(((await unknownRes.json()) as { code: string }).code).toBe("unknown_ability");
+
+    // Применение умения — успех.
+    const abilityRes = await post({
+      type: "SubmitCombatAction",
+      combatId: started.combatId,
+      action: { kind: "ability", abilityId: "power_strike" },
+    });
+    expect(abilityRes.status).toBe(200);
+
+    // В проекции перезарядка > 0, повторное применение отклоняется 422.
+    const combatRes = await fetch(`${base}/v1/combats/${started.combatId}`);
+    const view = CombatViewSchema.parse(await combatRes.json());
+    const heroView = view.actors.find((a) => a.side === "player")!;
+    const strike = heroView.abilities.find((a) => a.abilityId === "power_strike")!;
+    expect(strike.remainingRounds).toBeGreaterThan(0);
+
+    const againRes = await post({
+      type: "SubmitCombatAction",
+      combatId: started.combatId,
+      action: { kind: "ability", abilityId: "power_strike" },
+    });
+    expect(againRes.status).toBe(422);
+    expect(((await againRes.json()) as { code: string }).code).toBe("invalid_state_transition");
+  });
 });

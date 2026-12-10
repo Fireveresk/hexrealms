@@ -21,6 +21,8 @@ export interface GameState {
   dungeonRunId: string | null;
   /** Игрок внутри данжа (для кнопки портала). После reload не восстанавливается. */
   inDungeon: boolean;
+  /** Награды последнего боя (issue 19): из CombatActionResolved с rewards. */
+  lastCombatRewards: { gold: number; experience: number } | null;
 }
 
 const initialState: GameState = {
@@ -33,6 +35,7 @@ const initialState: GameState = {
   connected: false,
   dungeonRunId: null,
   inDungeon: false,
+  lastCombatRewards: null,
 };
 
 export interface StoreDeps {
@@ -91,10 +94,11 @@ export function createGameStore({ api }: StoreDeps) {
     switch (event.type) {
       case "CombatStarted":
         await refreshCombat(event.combatId);
-        set({ screen: "battle" });
+        set({ screen: "battle", lastCombatRewards: null });
         break;
       case "CombatActionResolved":
         await refreshCombat(event.combatId);
+        if (event.rewards) set({ lastCombatRewards: event.rewards });
         // Терминальная фаза: вернём игрока на карту с актуальными наградами.
         if (event.state === "victory" || event.state === "defeat" || event.state === "retreat") {
           await refreshView();
@@ -192,6 +196,26 @@ export function createGameStore({ api }: StoreDeps) {
       } catch (err) {
         set({ error: err instanceof Error ? err.message : String(err) });
       }
+    },
+
+    /** Применить умение героя (issue 19; сервер отклонит, если перезарядка). */
+    async useAbility(abilityId: string): Promise<void> {
+      if (!state.combat) return;
+      try {
+        const events = await api.command({
+          type: "SubmitCombatAction",
+          combatId: state.combat.combatId,
+          action: { kind: "ability", abilityId },
+        });
+        for (const e of events) await handleServerEvent(e);
+      } catch (err) {
+        set({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    /** Закрыть терминальный бой и вернуться на карту (issue 19). */
+    closeCombat(): void {
+      set({ combat: null, screen: "map", lastCombatRewards: null });
     },
 
     /** Разрешить событие на гексе, где стоит игрок (issue 18). */

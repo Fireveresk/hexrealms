@@ -87,7 +87,9 @@ jobs:
       contents: read
       packages: write
     env:
-      IMAGE: ghcr.io/fireveresk/hexrealms-server
+      # Имя образа = имя репозитория: GITHUB_TOKEN пушит только в пакеты,
+      # совпадающие с именем репозитория (автолинковка).
+      IMAGE: ghcr.io/fireveresk/hexrealms
     steps:
       - uses: actions/checkout@v4
 

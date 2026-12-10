@@ -55,6 +55,7 @@ function makeView(overrides: Partial<WorldView> = {}): WorldView {
     ],
     gold: 0,
     experience: 0,
+    dungeonRunId: null,
     ...overrides,
   };
 }
@@ -223,6 +224,20 @@ describe("game store", () => {
       occurredAt: new Date().toISOString(),
     });
     expect(store.getSnapshot().lastCombatRewards).toEqual({ gold: 25, experience: 40 });
+  });
+
+  it("состояние данжа восстанавливается из проекции после reload (issue 15/17)", async () => {
+    await store.init();
+    const runId = "22222222-2222-4222-8222-222222222222";
+    api.views.set(WORLD_ID, makeView({ dungeonRunId: runId }));
+    // Имитируем повторный init после reload: dispose + новый стор на том же api.
+    store.dispose();
+    const store2 = createGameStore({ api });
+    await store2.init();
+    const snap = store2.getSnapshot();
+    expect(snap.dungeonRunId).toBe(runId);
+    expect(snap.inDungeon).toBe(true);
+    store2.dispose();
   });
 
   it("closeCombat возвращает на карту и очищает бой (issue 19)", async () => {

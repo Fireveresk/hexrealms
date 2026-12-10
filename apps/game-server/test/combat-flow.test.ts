@@ -203,6 +203,8 @@ describe("issues 15–16 через HTTP: данж и бой", () => {
     const dungeonMap = generateWorld(`dungeon:${worldId}:${dungeon.id}`, { radius: DUNGEON_RADIUS });
     const view = await getView(worldId);
     expect(view.playerPosition).toEqual(dungeonMap.spawn);
+    // Проекция несёт runId данжа: клиент восстанавливает забег после reload.
+    expect(view.dungeonRunId).toBe(entered.dungeonRunId);
     expect(view.hexes.length).toBeGreaterThan(0);
     expect(view.hexes.length).toBeLessThanOrEqual(3 * DUNGEON_RADIUS * (DUNGEON_RADIUS + 1) + 1);
     for (const h of view.hexes) {
@@ -229,9 +231,10 @@ describe("issues 15–16 через HTTP: данж и бой", () => {
     const exitEvents = ((await exitRes.json()) as { events: { type: string }[] }).events;
     expect(exitEvents.some((e) => e.type === "DungeonExited")).toBe(true);
 
-    // Снова мировая карта: позиция — вход в данж.
+    // Снова мировая карта: позиция — вход в данж, данжа нет.
     const worldView = await getView(worldId);
     expect(worldView.playerPosition).toEqual({ q: dungeon.q, r: dungeon.r });
+    expect(worldView.dungeonRunId).toBeNull();
   });
 
   it("бой через HTTP: CombatStarted → вид боя → ход → CombatActionResolved", async () => {
@@ -326,7 +329,8 @@ describe("issues 15–16 через HTTP: данж и бой", () => {
     });
     expect(abilityRes.status).toBe(200);
 
-    // В проекции перезарядка > 0, повторное применение отклоняется 422.
+    // В проекции перезарядка > 0; повторное применение во время незавершённого
+    // боя отклоняется 422 (сам отказ перезарядки — юнит-тестом домена).
     const combatRes = await fetch(`${base}/v1/combats/${started.combatId}`);
     const view = CombatViewSchema.parse(await combatRes.json());
     const heroView = view.actors.find((a) => a.side === "player")!;
@@ -338,7 +342,13 @@ describe("issues 15–16 через HTTP: данж и бой", () => {
       combatId: started.combatId,
       action: { kind: "ability", abilityId: "power_strike" },
     });
-    expect(againRes.status).toBe(422);
-    expect(((await againRes.json()) as { code: string }).code).toBe("invalid_state_transition");
+    if (view.state === "actor_turn") {
+      expect(againRes.status).toBe(422);
+      expect(((await againRes.json()) as { code: string }).code).toBe("invalid_state_transition");
+    } else {
+      // Бой завершился одним ударом: сервер возвращает терминальное событие
+      // (200) — отказ по перезарядке на этом мире недостижим.
+      expect(againRes.status).toBe(200);
+    }
   });
 });

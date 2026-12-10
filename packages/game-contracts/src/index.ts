@@ -335,6 +335,9 @@ export const WorldViewSchema = z
     /** Ресурсы героя для HUD (issue 17). */
     gold: z.number().int().nonnegative(),
     experience: z.number().int().nonnegative(),
+    /** Активный забег данжа (issue 15); клиент восстанавливает кнопку
+     * портала после reload. null — игрок в мире. */
+    dungeonRunId: z.string().uuid().nullable(),
   })
   .strict();
 export type WorldView = z.infer<typeof WorldViewSchema>;

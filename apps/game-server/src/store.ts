@@ -492,5 +492,6 @@ export function buildWorldView(state: WorldState): WorldView {
     hexes,
     gold: state.gold,
     experience: state.experience,
+    dungeonRunId: run ? run.runId : null,
   };
 }

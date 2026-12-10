@@ -289,6 +289,13 @@ test("критерий 5: данж — вход, портал возврата, 
   await waitPosition(page, dungeonSpawn.q, dungeonSpawn.r);
   await expect(page.getByTestId("exit-dungeon")).toBeVisible();
 
+  // Reload внутри данжа: клиент восстанавливает забег из проекции
+  // (WorldView.dungeonRunId) — кнопка портала остаётся.
+  await page.reload();
+  await expect(page.getByTestId("hud")).toBeVisible();
+  await waitPosition(page, dungeonSpawn.q, dungeonSpawn.r);
+  await expect(page.getByTestId("exit-dungeon")).toBeVisible();
+
   // Портал возврата: выход → снова у входа в данж.
   await page.getByTestId("exit-dungeon").click();
   await waitPosition(page, event.q, event.r);
@@ -381,7 +388,9 @@ test("критерий 7: раскладка на desktop, tablet и mobile", as
     await page.goto("/");
     await expect(page.getByTestId("hud")).toBeVisible();
     const canvas = page.getByTestId("map-canvas").locator("canvas");
-    await expect(canvas).toBeVisible();
+    // Первый запуск после пересборки: vite трансформирует phaser (2 MB) —
+    // холодный старт канваса дольше обычного.
+    await expect(canvas).toBeVisible({ timeout: 15_000 });
     const tabBar = page.getByTestId("tabbar");
     await expect(tabBar).toBeVisible();
     const box = (await tabBar.boundingBox())!;

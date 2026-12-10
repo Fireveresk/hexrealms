@@ -22,6 +22,7 @@ function makeView(overrides: Partial<WorldView> = {}): WorldView {
     ],
     gold: 0,
     experience: 0,
+    dungeonRunId: null,
     ...overrides,
   };
 }

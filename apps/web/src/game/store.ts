@@ -58,10 +58,20 @@ export function createGameStore({ api }: StoreDeps) {
     return () => listeners.delete(listener);
   }
 
+  /** Применить проекцию мира: снапшот + производные поля (данж). */
+  function applyView(view: WorldView): void {
+    set({
+      view,
+      // Состояние данжа — из серверной проекции: восстанавливается и после
+      // reload (issue 15/17), и при любом событии, не только по WS-событиям.
+      dungeonRunId: view.dungeonRunId,
+      inDungeon: view.dungeonRunId !== null,
+    });
+  }
+
   async function refreshView(): Promise<void> {
     if (!state.worldId) return;
-    const view = await api.getView(state.worldId);
-    set({ view });
+    applyView(await api.getView(state.worldId));
   }
 
   async function refreshCombat(combatId: string): Promise<void> {
@@ -132,8 +142,8 @@ export function createGameStore({ api }: StoreDeps) {
         const saved = getSavedWorldId();
         if (saved) {
           try {
-            const view = await api.getView(saved);
-            set({ status: "ready", worldId: saved, view });
+            applyView(await api.getView(saved));
+            set({ status: "ready", worldId: saved });
             connectEvents();
             return;
           } catch {
@@ -143,8 +153,8 @@ export function createGameStore({ api }: StoreDeps) {
         const seed = `web-${Math.random().toString(36).slice(2, 10)}`;
         const { worldId } = await api.createWorld(seed, "small");
         saveWorldId(worldId);
-        const view = await api.getView(worldId);
-        set({ status: "ready", worldId, view });
+        applyView(await api.getView(worldId));
+        set({ status: "ready", worldId });
         connectEvents();
       } catch (err) {
         set({ status: "error", error: err instanceof Error ? err.message : String(err) });

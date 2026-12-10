@@ -96,6 +96,10 @@ jobs:
       - name: Build server image
         run: docker build -t hexrealms-server .
 
+      # Веб-образ собираем без пуша (ломки Dockerfile.web/nginx.conf).
+      - name: Build web image
+        run: docker build -f Dockerfile.web -t hexrealms-web .
+
       - name: Login to GHCR
         uses: docker/login-action@v3
         with:

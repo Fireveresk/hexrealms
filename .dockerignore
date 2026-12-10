@@ -5,5 +5,4 @@ node_modules
 .github
 .tmp
 *.log
-apps/web
 docker-compose.yml

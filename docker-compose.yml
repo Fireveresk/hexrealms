@@ -8,6 +8,15 @@
 # страницей отличной от UTF8 initdb молча создаст кластер в ней).
 # Без Docker (в т.ч. CI и локальные тесты) используется embedded-postgres —
 # см. apps/game-server/test/postgres-persistence.test.ts.
+# Продовый стек (профиль prod): docker compose --profile prod up -d
+#   - postgres:16 (переживает рестарт, volume pgdata)
+#   - game-server из готового образа GHCR (миграции при старте, own-auth)
+#   - веб-клиент: nginx собирается из исходников (Dockerfile.web) и
+#     проксирует /v1 (HTTP + WebSocket) на сервер — same-origin, CORS не нужен.
+# Порт веба: http://localhost:8080. Перед запуском задайте секрет:
+#   echo AUTH_SECRET=$(openssl rand -hex 32) >> .env
+# Без профиля поведение прежнее: только PostgreSQL для локальной разработки
+# (DATABASE_URL=postgres://hexrealms:hexrealms@localhost:5432/hexrealms).
 services:
   postgres:
     image: postgres:16
@@ -25,6 +34,30 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  game-server:
+    image: ghcr.io/fireveresk/hexrealms:latest
+    restart: unless-stopped
+    profiles: ["prod"]
+    environment:
+      PORT: 7101
+      DATABASE_URL: postgres://hexrealms:hexrealms@postgres:5432/hexrealms
+      AUTH_MODE: own
+      AUTH_SECRET: ${AUTH_SECRET:?задайте AUTH_SECRET в .env (openssl rand -hex 32)}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    restart: unless-stopped
+    profiles: ["prod"]
+    ports:
+      - "8080:80"
+    depends_on:
+      - game-server
 
 volumes:
   pgdata:

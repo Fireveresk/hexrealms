@@ -129,7 +129,10 @@ export const api: GameApi = {
   },
 
   eventsUrl(worldId) {
-    const url = new URL(BASE);
+    // BASE может быть относительным (VITE_API_URL="" в продовой сборке:
+    // nginx отдаёт статику и проксирует /v1 на сервер, same-origin).
+    const fallback = typeof window === "undefined" ? "http://localhost:7101" : window.location.href;
+    const url = new URL(BASE, fallback);
     const protocol = url.protocol === "https:" ? "wss:" : "ws:";
     const token = getToken();
     const query = token ? `?worldId=${worldId}&token=${encodeURIComponent(token)}` : `?worldId=${worldId}`;

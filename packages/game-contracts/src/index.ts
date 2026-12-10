@@ -317,6 +317,9 @@ export const WorldViewSchema = z
     size: WorldSizeSchema,
     playerPosition: AxialCoordSchema,
     hexes: z.array(HexViewSchema),
+    /** Ресурсы героя для HUD (issue 17). */
+    gold: z.number().int().nonnegative(),
+    experience: z.number().int().nonnegative(),
   })
   .strict();
 export type WorldView = z.infer<typeof WorldViewSchema>;

@@ -489,5 +489,7 @@ export function buildWorldView(state: WorldState): WorldView {
     size: state.size,
     playerPosition: position,
     hexes,
+    gold: state.gold,
+    experience: state.experience,
   };
 }

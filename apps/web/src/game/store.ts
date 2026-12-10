@@ -1,0 +1,221 @@
+/**
+ * Клиентское игровое состояние (issue 17): внешний стор поверх API.
+ * React читает через useSyncExternalStore; эффекты (WS, обновления) —
+ * в экшенах стора. Фабрика createGameStore принимает api/storage для тестов.
+ */
+import { useSyncExternalStore } from "react";
+import type { CombatView, DomainEvent, WorldView } from "@hexrealms/game-contracts";
+import { api as defaultApi, getSavedWorldId, saveWorldId, type GameApi } from "../api/client.js";
+
+export type Screen = "map" | "battle";
+
+export interface GameState {
+  status: "idle" | "loading" | "ready" | "error";
+  error: string | null;
+  worldId: string | null;
+  view: WorldView | null;
+  combat: CombatView | null;
+  screen: Screen;
+  connected: boolean;
+}
+
+const initialState: GameState = {
+  status: "idle",
+  error: null,
+  worldId: null,
+  view: null,
+  combat: null,
+  screen: "map",
+  connected: false,
+};
+
+export interface StoreDeps {
+  api: GameApi;
+}
+
+export function createGameStore({ api }: StoreDeps) {
+  let state: GameState = initialState;
+  const listeners = new Set<() => void>();
+  let ws: WebSocket | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function set(patch: Partial<GameState>): void {
+    state = { ...state, ...patch };
+    for (const l of listeners) l();
+  }
+
+  function subscribe(listener: () => void): () => void {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }
+
+  async function refreshView(): Promise<void> {
+    if (!state.worldId) return;
+    const view = await api.getView(state.worldId);
+    set({ view });
+  }
+
+  async function refreshCombat(combatId: string): Promise<void> {
+    const combat = await api.getCombat(combatId);
+    set({ combat });
+  }
+
+  /** Подписка на доменные события мира; reconnect с откатом на polling. */
+  function connectEvents(): void {
+    if (!state.worldId) return;
+    if (ws) ws.close();
+    ws = new WebSocket(api.eventsUrl(state.worldId));
+    ws.onopen = () => set({ connected: true });
+    ws.onclose = () => {
+      set({ connected: false });
+      ws = null;
+      if (state.worldId && reconnectTimer === null) {
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          connectEvents();
+        }, 2000);
+      }
+    };
+    ws.onmessage = (msg) => {
+      void handleServerEvent(JSON.parse(String(msg.data)) as DomainEvent);
+    };
+  }
+
+  async function handleServerEvent(event: DomainEvent): Promise<void> {
+    switch (event.type) {
+      case "CombatStarted":
+        await refreshCombat(event.combatId);
+        set({ screen: "battle" });
+        break;
+      case "CombatActionResolved":
+        await refreshCombat(event.combatId);
+        // Терминальная фаза: вернём игрока на карту с актуальными наградами.
+        if (event.state === "victory" || event.state === "defeat" || event.state === "retreat") {
+          await refreshView();
+        }
+        break;
+      default:
+        await refreshView();
+        break;
+    }
+  }
+
+  return {
+    subscribe,
+    getSnapshot(): GameState {
+      return state;
+    },
+
+    /** Создать мир или возобновить сохранённый (критерий resume). */
+    async init(): Promise<void> {
+      if (state.status === "loading" || state.status === "ready") return;
+      set({ status: "loading", error: null });
+      try {
+        const saved = getSavedWorldId();
+        if (saved) {
+          try {
+            const view = await api.getView(saved);
+            set({ status: "ready", worldId: saved, view });
+            connectEvents();
+            return;
+          } catch {
+            saveWorldId(null); // мир протух — создадим новый
+          }
+        }
+        const seed = `web-${Math.random().toString(36).slice(2, 10)}`;
+        const { worldId } = await api.createWorld(seed, "small");
+        saveWorldId(worldId);
+        const view = await api.getView(worldId);
+        set({ status: "ready", worldId, view });
+        connectEvents();
+      } catch (err) {
+        set({ status: "error", error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    setScreen(screen: Screen): void {
+      set({ screen });
+    },
+
+    /** Публичная обработка доменного события (WS onmessage, fallback-polling). */
+    async dispatchServerEvent(event: DomainEvent): Promise<void> {
+      await handleServerEvent(event);
+    },
+
+    async moveTo(hex: { q: number; r: number }): Promise<void> {
+      if (!state.worldId) return;
+      try {
+        await api.command({ type: "MoveTo", worldId: state.worldId, to: hex });
+        await refreshView();
+      } catch (err) {
+        set({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    async attack(): Promise<void> {
+      if (!state.combat) return;
+      try {
+        await api.command({
+          type: "SubmitCombatAction",
+          combatId: state.combat.combatId,
+          action: { kind: "attack" },
+        });
+        await refreshCombat(state.combat.combatId);
+        const current = state.combat;
+        if (current && (current.state === "victory" || current.state === "defeat" || current.state === "retreat")) {
+          await refreshView();
+        }
+      } catch (err) {
+        set({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    async retreat(): Promise<void> {
+      if (!state.combat) return;
+      try {
+        await api.command({
+          type: "SubmitCombatAction",
+          combatId: state.combat.combatId,
+          action: { kind: "retreat" },
+        });
+        await refreshCombat(state.combat.combatId);
+        await refreshView();
+      } catch (err) {
+        set({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    clearError(): void {
+      set({ error: null });
+    },
+
+    /** Тестам: закрыть WS и сбросить состояние. */
+    dispose(): void {
+      if (reconnectTimer !== null) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      if (ws) {
+        const w = ws;
+        w.onclose = null;
+        w.close();
+        ws = null;
+      }
+      state = initialState;
+      for (const l of listeners) l();
+    },
+  };
+}
+
+export type GameStore = ReturnType<typeof createGameStore>;
+
+export const gameStore: GameStore = createGameStore({ api: defaultApi });
+
+/**
+ * Хук читает весь снапшот (стабильная ссылка между set) — компоненты
+ * деструктурируют нужные поля. Селекторы с производными объектами нельзя:
+ * getSnapshot обязан возвращать кешированное значение.
+ */
+export function useGameStore(): GameState {
+  return useSyncExternalStore(gameStore.subscribe, gameStore.getSnapshot);
+}

@@ -109,6 +109,18 @@ export function createGameServer(options: GameServerOptions = {}) {
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname;
 
+    // CORS для браузерного клиента (issue 17). В dev — любой origin; для
+    // продакшена задавать CORS_ORIGIN (env) — сейчас минимально необходимое.
+    const corsOrigin = process.env.CORS_ORIGIN ?? "*";
+    res.setHeader("access-control-allow-origin", corsOrigin);
+    res.setHeader("access-control-allow-headers", "content-type, authorization");
+    res.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
+    if (req.method === "OPTIONS") {
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
+
     res.setHeader("content-type", "application/json");
 
     if (req.method === "GET" && path === "/v1/health") {

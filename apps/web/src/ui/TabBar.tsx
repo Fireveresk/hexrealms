@@ -1,0 +1,40 @@
+/**
+ * Нижняя навигация (issue 17): мобильная раскладка, переключение экранов.
+ */
+import { gameStore, useGameStore, type Screen } from "../game/store.js";
+
+const TABS: Array<{ id: Screen; label: string }> = [
+  { id: "map", label: "Карта" },
+  { id: "battle", label: "Бой" },
+];
+
+export function TabBar() {
+  const { screen, combat } = useGameStore();
+
+  return (
+    <nav
+      className="grid grid-cols-2 border-t border-slate-800 bg-slate-950/90 pb-[env(safe-area-inset-bottom)]"
+      data-testid="tabbar"
+    >
+      {TABS.map((tab) => {
+        const active = screen === tab.id;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => gameStore.setScreen(tab.id)}
+            className={`relative py-3 text-sm font-medium ${
+              active ? "text-amber-300" : "text-slate-400"
+            }`}
+            data-testid={`tab-${tab.id}`}
+          >
+            {tab.label}
+            {tab.id === "battle" && combat && (
+              <span className="absolute top-1.5 right-[calc(50%-1.75rem)] h-2 w-2 rounded-full bg-rose-500" />
+            )}
+          </button>
+        );
+      })}
+    </nav>
+  );
+}

@@ -1,0 +1,100 @@
+/**
+ * Экран боя (issues 17/19): базовая версия — актёры с HP, лог,
+ * атака/отступление. Выбор способностей и подсветка-анимации — issue 19.
+ */
+import { gameStore, useGameStore } from "../game/store.js";
+
+const STATE_LABELS: Record<string, string> = {
+  actor_turn: "ход",
+  victory: "победа",
+  defeat: "поражение",
+  retreat: "отступление",
+};
+
+export function BattleScreen() {
+  const { combat } = useGameStore();
+
+  if (!combat) {
+    return (
+      <div
+        className="flex-1 flex flex-col items-center justify-center gap-2 text-slate-400 text-sm"
+        data-testid="battle-empty"
+      >
+        <p>Нет активного боя.</p>
+        <p className="text-xs">Найдите на карте событие с боем и вступите в него.</p>
+      </div>
+    );
+  }
+
+  const terminal = combat.state === "victory" || combat.state === "defeat" || combat.state === "retreat";
+
+  return (
+    <div className="flex-1 min-h-0 flex flex-col gap-3 p-3 overflow-y-auto" data-testid="battle-screen">
+      <div className="flex items-center justify-between">
+        <h2 className="text-base font-semibold">Бой · раунд {combat.round}</h2>
+        <span className="rounded-full bg-slate-800 px-3 py-1 text-xs">
+          {STATE_LABELS[combat.state] ?? combat.state}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 gap-2">
+        {combat.actors.map((actor) => (
+          <div
+            key={actor.id}
+            className={`rounded-lg border px-3 py-2 ${
+              actor.side === "player"
+                ? "border-sky-800 bg-sky-950/40"
+                : "border-rose-900 bg-rose-950/30"
+            } ${combat.currentActorId === actor.id ? "ring-2 ring-amber-400/70" : ""}`}
+            data-testid={`actor-${actor.id}`}
+          >
+            <div className="flex justify-between text-sm">
+              <span>
+                {actor.name}
+                {actor.side === "player" ? " (вы)" : ""}
+              </span>
+              <span className="tabular-nums">
+                {actor.hp} / {actor.maxHp}
+              </span>
+            </div>
+            <div className="mt-1 h-2 rounded bg-slate-800 overflow-hidden">
+              <div
+                className={`h-full ${actor.side === "player" ? "bg-sky-500" : "bg-rose-500"}`}
+                style={{ width: `${Math.max(0, (actor.hp / actor.maxHp) * 100)}%` }}
+              />
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {!terminal && (
+        <div className="flex gap-2">
+          <button
+            type="button"
+            className="flex-1 rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white active:bg-amber-700"
+            onClick={() => void gameStore.attack()}
+            data-testid="attack-button"
+          >
+            Атака
+          </button>
+          <button
+            type="button"
+            className="flex-1 rounded-lg bg-slate-700 px-4 py-2 text-sm font-medium text-slate-200 active:bg-slate-600"
+            onClick={() => void gameStore.retreat()}
+            data-testid="retreat-button"
+          >
+            Отступить
+          </button>
+        </div>
+      )}
+
+      <div className="flex-1 min-h-24 rounded-lg border border-slate-800 bg-slate-900/60 p-2 text-xs leading-5 overflow-y-auto" data-testid="combat-log">
+        {combat.log.map((line, i) => (
+          <p key={i} className="text-slate-300">
+            {line}
+          </p>
+        ))}
+      </div>
+    </div>
+  );
+}

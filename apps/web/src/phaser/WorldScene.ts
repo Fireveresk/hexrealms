@@ -1,0 +1,172 @@
+/**
+ * Сцена мира (issue 17): рендерит серверную проекцию WorldView.
+ * Fog: visible — полный цвет, explored — приглушённый, unknown не приходит.
+ * Ввод (клик по соседним, подсветка ходов) — issue 18; здесь — выбор гекса.
+ */
+import Phaser from "phaser";
+import { hexKey, type Terrain } from "@hexrealms/game-domain";
+import type { WorldView } from "@hexrealms/game-contracts";
+
+const TERRAIN_COLORS: Record<Terrain, number> = {
+  plains: 0x5a8f4d,
+  forest: 0x2f6b3a,
+  water: 0x2c5f8a,
+  mountain: 0x8a8578,
+  desert: 0xc2a35c,
+};
+
+const HEX_SIZE = 22; // внешний радиус pointy-top
+const SQRT3 = Math.sqrt(3);
+
+/** Пиксельные координаты центра гекса (pointy-top layout). */
+function hexToPixel(q: number, r: number): { x: number; y: number } {
+  return {
+    x: HEX_SIZE * SQRT3 * (q + r / 2),
+    y: HEX_SIZE * 1.5 * r,
+  };
+}
+
+function hexCorners(): number[] {
+  const points: number[] = [];
+  for (let i = 0; i < 6; i++) {
+    const angle = (Math.PI / 180) * (60 * i - 30);
+    points.push(HEX_SIZE * Math.cos(angle), HEX_SIZE * Math.sin(angle));
+  }
+  return points;
+}
+
+export interface WorldSceneEvents {
+  onHexSelect?: (hex: { q: number; r: number; terrain: Terrain; fog: string }) => void;
+}
+
+export class WorldScene extends Phaser.Scene {
+  private view: WorldView | null = null;
+  private hexLayer: Phaser.GameObjects.Layer | null = null;
+  private markerLayer: Phaser.GameObjects.Layer | null = null;
+  private selectedRing: Phaser.GameObjects.Arc | null = null;
+  private eventsRef: WorldSceneEvents = {};
+  private centeredOnPlayer = false;
+
+  constructor() {
+    super("WorldScene");
+  }
+
+  init(data: WorldSceneEvents): void {
+    this.eventsRef = data ?? {};
+  }
+
+  create(): void {
+    this.hexLayer = this.add.layer();
+    this.markerLayer = this.add.layer();
+    this.setupCamera();
+    if (this.view) this.renderView(this.view);
+  }
+
+  /** Вызывается из React при обновлении проекции. */
+  setView(view: WorldView): void {
+    this.view = view;
+    if (this.hexLayer) this.renderView(view);
+  }
+
+  setHandlers(handlers: WorldSceneEvents): void {
+    this.eventsRef = handlers;
+  }
+
+  private renderView(view: WorldView): void {
+    this.hexLayer?.removeAll(true);
+    this.markerLayer?.removeAll(true);
+    this.selectedRing = null;
+    const polygonPoints = hexCorners();
+
+    for (const hex of view.hexes) {
+      const { x, y } = hexToPixel(hex.q, hex.r);
+      // terrain опционален в контракте (unknown-гексы); сервер шлёт его
+      // для explored/visible, но тип требует fallback.
+      const color = TERRAIN_COLORS[hex.terrain ?? "plains"];
+      const poly = this.add
+        .polygon(x, y, polygonPoints, color)
+        .setStrokeStyle(1, 0x0b0f14, 0.6)
+        .setAlpha(hex.fog === "visible" ? 1 : 0.45);
+      poly.setData("q", hex.q);
+      poly.setData("r", hex.r);
+      poly.setData("terrain", hex.terrain);
+      poly.setData("fog", hex.fog);
+      poly.setInteractive({
+        hitArea: new Phaser.Geom.Polygon(polygonPoints),
+        hitAreaCallback: Phaser.Geom.Polygon.Contains,
+        useHandCursor: true,
+      });
+      this.hexLayer!.add(poly);
+
+      // Маркер события (сервер отдаёт только visible).
+      if (hex.event) {
+        const marker = this.add
+          .circle(x, y, 5, 0xffd75e)
+          .setStrokeStyle(1, 0x101418);
+        this.markerLayer!.add(marker);
+      }
+    }
+
+    // Маркер игрока.
+    const p = hexToPixel(view.playerPosition.q, view.playerPosition.r);
+    const player = this.add.circle(p.x, p.y, 7, 0xffffff).setStrokeStyle(2, 0x2f81f7);
+    this.markerLayer!.add(player);
+
+    // Центрируем камеру на игроке при первом рендере.
+    if (!this.centeredOnPlayer) {
+      this.centeredOnPlayer = true;
+      this.cameras.main.centerOn(p.x, p.y);
+    }
+  }
+
+  private setupCamera(): void {
+    const cam = this.cameras.main;
+    cam.setZoom(1);
+    this.input.on(
+      "wheel",
+      (_p: Phaser.Input.Pointer, _o: unknown[], _dx: number, dy: number) => {
+        cam.setZoom(Phaser.Math.Clamp(cam.zoom * (dy > 0 ? 0.9 : 1.1), 0.4, 3));
+      },
+    );
+
+    let dragging = false;
+    let lastX = 0;
+    let lastY = 0;
+    this.input.on("pointerdown", (p: Phaser.Input.Pointer) => {
+      dragging = true;
+      lastX = p.x;
+      lastY = p.y;
+    });
+    this.input.on("pointermove", (p: Phaser.Input.Pointer) => {
+      if (!dragging) return;
+      cam.scrollX -= (p.x - lastX) / cam.zoom;
+      cam.scrollY -= (p.y - lastY) / cam.zoom;
+      lastX = p.x;
+      lastY = p.y;
+    });
+    this.input.on("pointerup", () => {
+      dragging = false;
+    });
+
+    // Тап/клик по гексу → колбэк в React.
+    this.input.on(
+      "gameobjectdown",
+      (_p: Phaser.Input.Pointer, obj: Phaser.GameObjects.Polygon) => {
+        if (this.selectedRing) this.selectedRing.destroy();
+        this.selectedRing = this.add
+          .circle(obj.x, obj.y, HEX_SIZE - 2)
+          .setStrokeStyle(2, 0xffffff, 0.9)
+          .setFillStyle();
+        const q = obj.getData("q") as number;
+        const r = obj.getData("r") as number;
+        this.eventsRef.onHexSelect?.({
+          q,
+          r,
+          terrain: obj.getData("terrain") as Terrain,
+          fog: obj.getData("fog") as string,
+        });
+        console.log(`[world] tap ${hexKey({ q, r })}`);
+      },
+    );
+  }
+}

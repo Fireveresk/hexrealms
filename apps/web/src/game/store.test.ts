@@ -1,0 +1,150 @@
+/**
+ * Юнит-тесты клиентского стора (issue 17): создание/резюме мира,
+ * навигация экранов, реакция на доменные события по WS.
+ * API и localStorage подменяются фейками.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Command, DomainEvent, WorldView } from "@hexrealms/game-contracts";
+import { createGameStore, type GameStore } from "./store.js";
+import type { GameApi } from "../api/client.js";
+
+const WORLD_ID = "11111111-2222-4333-8444-555555555555";
+
+function makeView(overrides: Partial<WorldView> = {}): WorldView {
+  return {
+    worldId: WORLD_ID,
+    playerId: "00000000-0000-0000-0000-000000000000",
+    size: "small",
+    playerPosition: { q: 0, r: 0 },
+    hexes: [
+      { q: 0, r: 0, fog: "visible", terrain: "plains" },
+      { q: 1, r: 0, fog: "visible", terrain: "forest", event: { id: "evt-1", kind: "battle" } },
+    ],
+    gold: 0,
+    experience: 0,
+    ...overrides,
+  };
+}
+
+class FakeApi implements GameApi {
+  views = new Map<string, WorldView>();
+  commands: Command[] = [];
+  failViewOnce = false;
+  created: string[] = [];
+
+  async createWorld(seed: string) {
+    this.created.push(seed);
+    this.views.set(WORLD_ID, makeView());
+    return { worldId: WORLD_ID };
+  }
+  async command(cmd: Command) {
+    this.commands.push(cmd);
+    if (cmd.type === "MoveTo") {
+      const v = this.views.get(cmd.worldId)!;
+      this.views.set(cmd.worldId, { ...v, playerPosition: cmd.to });
+    }
+    return [] as DomainEvent[];
+  }
+  async getView(worldId: string) {
+    if (this.failViewOnce) {
+      this.failViewOnce = false;
+      throw new Error("404");
+    }
+    const view = this.views.get(worldId);
+    if (!view) throw new Error("404");
+    return view;
+  }
+  async getCombat() {
+    return null;
+  }
+  eventsUrl() {
+    return "ws://localhost:9/v1/events";
+  }
+}
+
+/** in-memory подмена localStorage. */
+function fakeStorage(): void {
+  const data = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => data.get(k) ?? null,
+    setItem: (k: string, v: string) => void data.set(k, v),
+    removeItem: (k: string) => void data.delete(k),
+    clear: () => data.clear(),
+    key: (i: number) => [...data.keys()][i] ?? null,
+    get length() {
+      return data.size;
+    },
+  });
+}
+
+describe("game store", () => {
+  let api: FakeApi;
+  let store: GameStore;
+
+  beforeEach(() => {
+    fakeStorage();
+    api = new FakeApi();
+    api.views.set(WORLD_ID, makeView());
+    store = createGameStore({ api });
+  });
+
+  it("init создаёт мир при первом запуске и сохраняет worldId", async () => {
+    await store.init();
+    expect(store.getSnapshot().status).toBe("ready");
+    expect(store.getSnapshot().worldId).toBe(WORLD_ID);
+    expect(api.created).toHaveLength(1);
+    expect(localStorage.getItem("hexrealms.worldId")).toBe(WORLD_ID);
+  });
+
+  it("init резюмит сохранённый мир без создания нового", async () => {
+    localStorage.setItem("hexrealms.worldId", WORLD_ID);
+    await store.init();
+    expect(api.created).toHaveLength(0);
+    expect(store.getSnapshot().view?.playerPosition).toEqual({ q: 0, r: 0 });
+  });
+
+  it("если сохранённый мир недоступен — создаётся новый", async () => {
+    localStorage.setItem("hexrealms.worldId", WORLD_ID);
+    api.failViewOnce = true;
+    await store.init();
+    expect(api.created).toHaveLength(1);
+    expect(store.getSnapshot().status).toBe("ready");
+  });
+
+  it("moveTo шлёт команду и обновляет проекцию", async () => {
+    await store.init();
+    await store.moveTo({ q: 1, r: 0 });
+    expect(api.commands.at(-1)).toMatchObject({ type: "MoveTo", to: { q: 1, r: 0 } });
+    expect(store.getSnapshot().view?.playerPosition).toEqual({ q: 1, r: 0 });
+  });
+
+  it("CombatStarted по WS переключает экран на бой", async () => {
+    await store.init();
+    const event: DomainEvent = {
+      type: "CombatStarted",
+      combatId: "00000000-0000-4000-8000-000000000000",
+      worldId: WORLD_ID,
+      playerId: "00000000-0000-0000-0000-000000000000",
+      state: "actor_turn",
+      round: 1,
+      actors: [],
+      occurredAt: new Date().toISOString(),
+    };
+    await store.dispatchServerEvent(event);
+    expect(store.getSnapshot().screen).toBe("battle");
+  });
+
+  it("HexEntered по WS обновляет проекцию", async () => {
+    await store.init();
+    api.views.set(WORLD_ID, makeView({ playerPosition: { q: 1, r: 0 } }));
+    await store.dispatchServerEvent({
+      type: "HexEntered",
+      worldId: WORLD_ID,
+      playerId: "00000000-0000-0000-0000-000000000000",
+      q: 1,
+      r: 0,
+      occurredAt: new Date().toISOString(),
+    });
+    expect(store.getSnapshot().view?.playerPosition).toEqual({ q: 1, r: 0 });
+  });
+});

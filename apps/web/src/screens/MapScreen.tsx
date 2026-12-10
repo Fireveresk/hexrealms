@@ -8,6 +8,7 @@ import type { Terrain, WorldEventKind } from "@hexrealms/game-domain";
 import { gameStore, useGameStore } from "../game/store.js";
 import { eventAtPlayer } from "../game/moves.js";
 import { WorldScene, type WorldSceneEvents } from "../phaser/WorldScene.js";
+import { theme } from "../content.js";
 
 interface SelectedHex {
   q: number;
@@ -16,13 +17,14 @@ interface SelectedHex {
   fog: string;
 }
 
+// Подписи действий — из словаря активного пака (issue 3).
 const EVENT_ACTION_LABELS: Record<WorldEventKind, string> = {
-  battle: "Вступить в бой",
-  dungeon: "Войти в данж",
-  cave: "Исследовать пещеру",
-  treasure: "Собрать сокровище",
-  chest: "Открыть сундук",
-  quest: "Взять задание",
+  battle: theme.ui["action.battle"]!,
+  dungeon: theme.ui["action.dungeon"]!,
+  cave: theme.ui["action.cave"]!,
+  treasure: theme.ui["action.treasure"]!,
+  chest: theme.ui["action.chest"]!,
+  quest: theme.ui["action.quest"]!,
 };
 
 export function MapScreen() {
@@ -83,7 +85,7 @@ export function MapScreen() {
       <div ref={containerRef} className="absolute inset-0" data-testid="map-canvas" />
       {status !== "ready" && (
         <div className="absolute inset-0 flex items-center justify-center bg-slate-950/70 text-slate-300 text-sm">
-          {status === "error" ? "ошибка загрузки мира" : "загрузка мира…"}
+          {status === "error" ? theme.ui["map.error"] : theme.ui["map.loading"]}
         </div>
       )}
       {selected && (
@@ -122,7 +124,7 @@ export function MapScreen() {
               onClick={() => void gameStore.exitDungeon()}
               data-testid="exit-dungeon"
             >
-              Выйти из данжа (портал)
+              {theme.ui["action.exit_dungeon"]}
             </button>
           );
         }

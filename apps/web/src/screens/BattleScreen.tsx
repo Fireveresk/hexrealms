@@ -5,18 +5,20 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { gameStore, useGameStore } from "../game/store.js";
+import { theme } from "../content.js";
 
+// Подписи состояний и исходов — из словаря активного пака (issue 3).
 const STATE_LABELS: Record<string, string> = {
-  actor_turn: "ход",
-  victory: "победа",
-  defeat: "поражение",
-  retreat: "отступление",
+  actor_turn: theme.ui["battle.state.actor_turn"]!,
+  victory: theme.ui["battle.state.victory"]!,
+  defeat: theme.ui["battle.state.defeat"]!,
+  retreat: theme.ui["battle.state.retreat"]!,
 };
 
 const OUTCOME_TITLES: Record<string, string> = {
-  victory: "Победа!",
-  defeat: "Поражение…",
-  retreat: "Вы отступили",
+  victory: theme.ui["battle.result.victory"]!,
+  defeat: theme.ui["battle.result.defeat"]!,
+  retreat: theme.ui["battle.result.retreat"]!,
 };
 
 export function BattleScreen() {

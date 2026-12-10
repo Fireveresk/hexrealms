@@ -2,10 +2,11 @@
  * Нижняя навигация (issue 17): мобильная раскладка, переключение экранов.
  */
 import { gameStore, useGameStore, type Screen } from "../game/store.js";
+import { theme } from "../content.js";
 
 const TABS: Array<{ id: Screen; label: string }> = [
-  { id: "map", label: "Карта" },
-  { id: "battle", label: "Бой" },
+  { id: "map", label: theme.ui["tab.map"]! },
+  { id: "battle", label: theme.ui["tab.battle"]! },
 ];
 
 export function TabBar() {

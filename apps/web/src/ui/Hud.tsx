@@ -3,6 +3,7 @@
  */
 import { levelForExperience } from "@hexrealms/game-domain";
 import { useGameStore } from "../game/store.js";
+import { theme } from "../content.js";
 
 export function Hud() {
   const { view, connected } = useGameStore();
@@ -30,7 +31,7 @@ export function Hud() {
           className={`inline-block h-2 w-2 rounded-full ${connected ? "bg-emerald-400" : "bg-slate-600"}`}
           data-testid="connection-dot"
         />
-        {connected ? "онлайн" : "офлайн"}
+        {connected ? theme.ui["hud.online"] : theme.ui["hud.offline"]}
       </span>
     </header>
   );

@@ -6,15 +6,14 @@
 import Phaser from "phaser";
 import { hexKey, type Terrain } from "@hexrealms/game-domain";
 import type { WorldView } from "@hexrealms/game-contracts";
+import { hexToInt } from "@hexrealms/game-content";
 import { legalMoveTargets } from "../game/moves.js";
+import { theme } from "../content.js";
 
-const TERRAIN_COLORS: Record<Terrain, number> = {
-  plains: 0x5a8f4d,
-  forest: 0x2f6b3a,
-  water: 0x2c5f8a,
-  mountain: 0x8a8578,
-  desert: 0xc2a35c,
-};
+// Стили тайлов — из активного контент-пака (issue 3).
+const TERRAIN_COLORS = Object.fromEntries(
+  Object.entries(theme.tiles).map(([terrain, style]) => [terrain, hexToInt(style.color)]),
+) as Record<Terrain, number>;
 
 const HEX_SIZE = 22; // внешний радиус pointy-top
 const SQRT3 = Math.sqrt(3);

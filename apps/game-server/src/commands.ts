@@ -6,6 +6,12 @@
  */
 import { randomUUID } from "node:crypto";
 import {
+  DEFAULT_PACK_ID,
+  createDefaultRegistry,
+  type ContentRegistry,
+  type ThemePack,
+} from "@hexrealms/game-content";
+import {
   createCombat,
   currentActor,
   hashSeed,
@@ -33,8 +39,24 @@ function reject(code: CommandRejection["code"], message: string): CommandResult 
   return { ok: false, rejection: { code, message } };
 }
 
+export interface ContentOptions {
+  /** Реестр контент-паков; по умолчанию — с дефолтной темой. */
+  registry?: ContentRegistry;
+  /** Активный packId; по умолчанию — дефолтная тема. */
+  packId?: string;
+}
+
+/** Ленивый дефолтный реестр, чтобы не платить за импорт в тестах. */
+let fallbackRegistry: ContentRegistry | undefined;
+
 export class CommandHandler {
-  constructor(private store: WorldStore) {}
+  constructor(private store: WorldStore, private content: ContentOptions = {}) {}
+
+  /** Активная тема: контент врагов/героя из пака вместо хардкода (issue 3). */
+  private theme(): ThemePack {
+    const registry = this.content.registry ?? (fallbackRegistry ??= createDefaultRegistry());
+    return registry.getTheme(this.content.packId ?? DEFAULT_PACK_ID);
+  }
 
   /**
    * @param playerId — из верифицированного JWT (issue 10), сервер не
@@ -217,7 +239,7 @@ export class CommandHandler {
     const seed = `battle:${state.worldId}:${eventId}`;
     const h = hashSeed(seed);
     const count = 1 + (h % 2);
-    const names = ["Гоблин", "Волк", "Разбойник", "Скелет", "Гарпия"];
+    const names = this.theme().enemyNames;
     const rng = new Rng(h);
     const enemies = Array.from({ length: count }, (_, i) => ({
       name: `${names[(h >> (i * 4)) % names.length]!} ${i + 1}`,
@@ -226,7 +248,7 @@ export class CommandHandler {
 
     const combat = createCombat(seed, {
       id: "player",
-      name: "Герой",
+      name: this.theme().playerName,
       level: levelForExperience(state.experience),
     }, enemies);
 

@@ -11,6 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@hexrealms/game-content": "workspace:*",
     "@hexrealms/game-contracts": "workspace:*",
     "@hexrealms/game-domain": "workspace:*",
     "drizzle-orm": "^0.38.4",

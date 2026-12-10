@@ -60,7 +60,10 @@ function bearerToken(req: IncomingMessage): string | null {
 export function createGameServer(options: GameServerOptions = {}) {
   const persistence = options.persistence ?? new MemoryPersistence();
   const store = new WorldStore(persistence);
-  const handler = new CommandHandler(store);
+  // Активный контент-пак (issue 3): packId из env, дефолт — "classic".
+  const handler = new CommandHandler(store, {
+    ...(process.env.CONTENT_PACK ? { packId: process.env.CONTENT_PACK } : {}),
+  });
   const players = options.players ?? new MemoryPlayerDirectory();
 
   const getJwks = createJwksClient(

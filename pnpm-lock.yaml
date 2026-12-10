@@ -39,6 +39,9 @@ importers:
       '@types/ws':
         specifier: ^8.5.13
         version: 8.18.2
+      embedded-postgres:
+        specifier: 19.0.0-beta.20
+        version: 19.0.0-beta.20
       tsx:
         specifier: ^4.19.2
         version: 4.23.15
@@ -201,6 +204,54 @@ packages:
   '@babel/types@7.29.18':
     resolution: {integrity: sha512-mE7CnaDw8d6YZeACu9N6OVAI/XJ0G4QmWGBfQ0jC+1UOvZheAwPeygLhDZ1sCce9lR4q/NuCfa4r6Jqs86Mgcg==}
     engines: {node: '>=6.9.0'}
+
+  '@embedded-postgres/darwin-arm64@19.0.0-beta.20':
+    resolution: {integrity: sha512-nR2WBpdvlXYPSLTMD/SHB/5knINzyFo/Cz/277JuWnuG/bSN4isI+3jVnFl/bFuS7EXCU8zp/RnAI9k0XG0xJA==}
+    engines: {node: '>=16'}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@embedded-postgres/darwin-x64@19.0.0-beta.20':
+    resolution: {integrity: sha512-teIfaPnPMWuM22m/PZZyr86uxla5d1dZJgJclR8cxq4FEcMfKddWWOeNvTlyfqKeW9qQmhkgopllKCyquMwUxQ==}
+    engines: {node: '>=16'}
+    cpu: [x64]
+    os: [darwin]
+
+  '@embedded-postgres/linux-arm64@19.0.0-beta.20':
+    resolution: {integrity: sha512-udssxM2AwCAmeXbCdOzjOCniaB+86ugiV2y9SheNDgYfHLAXx2aVbFK/lyHCVo9mJM7sepiPL9UI9hgX6wZwfw==}
+    engines: {node: '>=16'}
+    cpu: [arm64]
+    os: [linux]
+
+  '@embedded-postgres/linux-arm@19.0.0-beta.20':
+    resolution: {integrity: sha512-Jizg8MCtGqhuRGV0jA2ODo5LK/VZX9PJwZT7g4gmQIT4bMt0JH/Hc4O0DAJCqRaEXI3LwO5Ny8q4n6eyJlsljA==}
+    engines: {node: '>=16'}
+    cpu: [arm]
+    os: [linux]
+
+  '@embedded-postgres/linux-ia32@19.0.0-beta.20':
+    resolution: {integrity: sha512-Ab5ps9vx2HJ1SYLjJf7LYG280zy5OTVsqXghDGhWqTj0jtOobd+YBLKfmxZUIe5xH1JDqFUxgWOXdy11/U/1Hg==}
+    engines: {node: '>=16'}
+    cpu: [ia32]
+    os: [linux]
+
+  '@embedded-postgres/linux-ppc64@19.0.0-beta.20':
+    resolution: {integrity: sha512-o39iHWlvDEDJy+aHlCPEpLPd2haTohrN563JrncsGc5rb9d+NH1tdRaqRBGlkXOpIGZxtq3DOtZvrsKQkIKW+w==}
+    engines: {node: '>=16'}
+    cpu: [ppc64]
+    os: [linux]
+
+  '@embedded-postgres/linux-x64@19.0.0-beta.20':
+    resolution: {integrity: sha512-vUwUAHtqSWCEzp4H7qyiykmSsTpVHjQuKGrrPkY4bQEo7MsP8tSRU7Hgy51Pbqe7v0DYfWfOoxLY8SgT3XdPUA==}
+    engines: {node: '>=16'}
+    cpu: [x64]
+    os: [linux]
+
+  '@embedded-postgres/windows-x64@19.0.0-beta.20':
+    resolution: {integrity: sha512-s06KzQBUe9cqZuHlTUnqh2jKGJFsWu8Uy95Vi/CytBDx/kYVS7wRqVY7CyQBubkvSMdtzoNhew6cGEx0EZS3ZA==}
+    engines: {node: '>=16'}
+    cpu: [x64]
+    os: [win32]
 
   '@esbuild/aix-ppc64@0.25.12':
     resolution: {integrity: sha512-Hhmwd6CInZ3dwpuGTF8fJG6yoWmsToE+vYgD4nytZVxcu1ulHpUQRAB1UJ8+N1Am3Mz4+xOByoQoSZf4D+CpkA==}
@@ -989,6 +1040,10 @@ packages:
   electron-to-chromium@1.5.505:
     resolution: {integrity: sha512-kxiBs+FZMQyYMRjM1JMxwC374KRfarCiFnNSlCkFPEUqFOn2oDc8l3Nq2fEEkCuZ/L67GLJiPlVJkcGQcmnCEQ==}
 
+  embedded-postgres@19.0.0-beta.20:
+    resolution: {integrity: sha512-k1V1xaBv/NMNg+F4zt5wbHlpxqVXWraDk5Erak3qFpoPIhhKCd+SMmU4Oj2DZt1ZymX9u25HVrw9p6yEd2wOFA==}
+    engines: {node: '>=16'}
+
   enhanced-resolve@5.27.2:
     resolution: {integrity: sha512-Cpp3nuaI7ZdgEsvVP6zzk08uxrfGTSUnDwijv6PZfe8qHjcUYv5X9bJF71WTt5HwOeaeVandf9zACK4jcWroNw==}
     engines: {node: '>=10.13.0'}
@@ -1015,6 +1070,10 @@ packages:
 
   eventemitter3@5.0.4:
     resolution: {integrity: sha512-mlsTRyGaPBjPedk6Bvw+aqbsXDtoAyAzm5MO7JgU+yVRyMQ5O8bD4Kcci7BS85f93veegeCPkL8R4GLClnjLFw==}
+
+  exit-hook@5.1.0:
+    resolution: {integrity: sha512-INjr2xyxHo7bhAqf5ong++GZPPnpcuBcaXUKt03yf7Fie9yWD7FapL4teOU0+awQazGs5ucBh7xWs/AD+6nhog==}
+    engines: {node: '>=20'}
 
   expect-type@1.4.0:
     resolution: {integrity: sha512-KfYbmpRm0VbLjEvVa9yGwCi9GI34xvi7A/HXYWQO65CSD2u3MczUJSuwXKFIxlGsgBQizV9q5J9NHj4VG0n+pA==}
@@ -1547,6 +1606,30 @@ snapshots:
       '@babel/helper-string-parser': 7.29.17
       '@babel/helper-validator-identifier': 7.29.17
 
+  '@embedded-postgres/darwin-arm64@19.0.0-beta.20':
+    optional: true
+
+  '@embedded-postgres/darwin-x64@19.0.0-beta.20':
+    optional: true
+
+  '@embedded-postgres/linux-arm64@19.0.0-beta.20':
+    optional: true
+
+  '@embedded-postgres/linux-arm@19.0.0-beta.20':
+    optional: true
+
+  '@embedded-postgres/linux-ia32@19.0.0-beta.20':
+    optional: true
+
+  '@embedded-postgres/linux-ppc64@19.0.0-beta.20':
+    optional: true
+
+  '@embedded-postgres/linux-x64@19.0.0-beta.20':
+    optional: true
+
+  '@embedded-postgres/windows-x64@19.0.0-beta.20':
+    optional: true
+
   '@esbuild/aix-ppc64@0.25.12':
     optional: true
 
@@ -2023,6 +2106,22 @@ snapshots:
 
   electron-to-chromium@1.5.505: {}
 
+  embedded-postgres@19.0.0-beta.20:
+    dependencies:
+      exit-hook: 5.1.0
+      pg: 8.23.1
+    optionalDependencies:
+      '@embedded-postgres/darwin-arm64': 19.0.0-beta.20
+      '@embedded-postgres/darwin-x64': 19.0.0-beta.20
+      '@embedded-postgres/linux-arm': 19.0.0-beta.20
+      '@embedded-postgres/linux-arm64': 19.0.0-beta.20
+      '@embedded-postgres/linux-ia32': 19.0.0-beta.20
+      '@embedded-postgres/linux-ppc64': 19.0.0-beta.20
+      '@embedded-postgres/linux-x64': 19.0.0-beta.20
+      '@embedded-postgres/windows-x64': 19.0.0-beta.20
+    transitivePeerDependencies:
+      - pg-native
+
   enhanced-resolve@5.27.2:
     dependencies:
       graceful-fs: 4.2.12
@@ -2095,6 +2194,8 @@ snapshots:
       '@types/estree': 1.0.11
 
   eventemitter3@5.0.4: {}
+
+  exit-hook@5.1.0: {}
 
   expect-type@1.4.0: {}
 

@@ -97,9 +97,16 @@ ALTER TABLE worlds ADD COLUMN IF NOT EXISTS dungeon_run jsonb;
 
 export class PostgresPersistence implements Persistence {
   private db: NodePgDatabase;
+  private pool: Pool;
 
   constructor(connectionString: string) {
-    this.db = drizzle(new Pool({ connectionString }));
+    this.pool = new Pool({ connectionString });
+    this.db = drizzle(this.pool);
+  }
+
+  /** Закрыть пул соединений (тесты, graceful shutdown). */
+  async close(): Promise<void> {
+    await this.pool.end();
   }
 
   async migrate(): Promise<void> {

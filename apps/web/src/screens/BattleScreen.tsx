@@ -4,7 +4,7 @@
  * с наградами и возвратом на карту. Полноценные анимации — фаза 3.
  */
 import { useEffect, useRef, useState } from "react";
-import { PERKS } from "@hexrealms/game-domain";
+import { PERKS, itemById, perkById } from "@hexrealms/game-domain";
 import { gameStore, useGameStore } from "../game/store.js";
 import { theme } from "../content.js";
 
@@ -28,6 +28,16 @@ export function BattleScreen() {
   const perkOptions = view?.hero.pendingPerkChoice
     ? PERKS.filter((p) => !view.hero.perks.includes(p.id))
     : [];
+  // Баффы (issue 7): имена выбранных перков и экипированных предметов.
+  const buffParts: string[] = [];
+  if (view) {
+    for (const id of view.hero.perks) buffParts.push(perkById(id)?.name ?? id);
+    for (const slot of ["weapon", "armor", "accessory"] as const) {
+      const itemId = view.inventory.equipment[slot];
+      if (itemId) buffParts.push(itemById(itemId)?.name ?? itemId);
+    }
+  }
+  const buffSummary = buffParts.length > 0 ? `Бонусы: ${buffParts.join(" · ")}` : null;
   // id бойцов, потерявших HP с последней проекции: ключ — длина лога,
   // чтобы вспышка перезапускалась на каждом новом событии.
   const [flash, setFlash] = useState<Record<string, number>>({});
@@ -77,6 +87,13 @@ export function BattleScreen() {
           {STATE_LABELS[combat.state] ?? combat.state}
         </span>
       </div>
+
+      {/* Баффы игрока (issue 7): усиления и экипировка, действующие в бою. */}
+      {buffSummary && (
+        <p className="text-[11px] text-violet-300/90" data-testid="combat-buffs">
+          {buffSummary}
+        </p>
+      )}
 
       <div className="grid grid-cols-1 gap-2">
         {combat.actors.map((actor) => (

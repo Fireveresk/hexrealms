@@ -24,6 +24,7 @@ export const defaultTheme: ThemePack = {
   ui: {
     "tab.map": "Карта",
     "tab.battle": "Бой",
+    "tab.hero": "Герой",
     "hud.online": "онлайн",
     "hud.offline": "оффлайн",
     "map.loading": "загрузка мира…",

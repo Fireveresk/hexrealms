@@ -20,6 +20,12 @@ export function Hud() {
       </span>
       <span className="tabular-nums text-emerald-300" data-testid="hud-exp">
         XP {view?.experience ?? 0} · ур. {level}
+        {view && view.hero.perks.length > 0 && (
+          <span className="text-violet-300" data-testid="hud-perks">
+            {" "}
+            ★{view.hero.perks.length}
+          </span>
+        )}
       </span>
       {view && (
         <span className="tabular-nums text-slate-400 text-xs" data-testid="hud-position">

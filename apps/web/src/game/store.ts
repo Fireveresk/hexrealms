@@ -7,7 +7,7 @@ import { useSyncExternalStore } from "react";
 import type { CombatView, DomainEvent, WorldView } from "@hexrealms/game-contracts";
 import { api as defaultApi, getSavedWorldId, saveWorldId, type GameApi } from "../api/client.js";
 
-export type Screen = "map" | "battle";
+export type Screen = "map" | "battle" | "hero";
 
 export interface GameState {
   status: "idle" | "loading" | "ready" | "error";

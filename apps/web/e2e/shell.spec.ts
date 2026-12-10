@@ -25,6 +25,15 @@ test("навигация: вкладка боя показывает заглу�
   await expect(page.getByTestId("map-screen")).toBeVisible();
 });
 
+test("навигация: вкладка героя показывает статы и пустую экипировку (issue 7)", async ({ page }) => {
+  await page.getByTestId("tab-hero").click();
+  await expect(page.getByTestId("hero-screen")).toBeVisible();
+  await expect(page.getByTestId("hero-stats")).toContainText("ур. 1");
+  await expect(page.getByTestId("hero-equipment")).toContainText("— пусто —");
+  await page.getByTestId("tab-map").click();
+  await expect(page.getByTestId("map-screen")).toBeVisible();
+});
+
 test("мобильная раскладка: 390×844, таб-бар у нижнего края", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const tabbar = page.getByTestId("tabbar");

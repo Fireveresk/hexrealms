@@ -7,6 +7,7 @@ import { theme } from "../content.js";
 const TABS: Array<{ id: Screen; label: string }> = [
   { id: "map", label: theme.ui["tab.map"]! },
   { id: "battle", label: theme.ui["tab.battle"]! },
+  { id: "hero", label: theme.ui["tab.hero"]! },
 ];
 
 export function TabBar() {
@@ -14,7 +15,7 @@ export function TabBar() {
 
   return (
     <nav
-      className="grid grid-cols-2 border-t border-slate-800 bg-slate-950/90 pb-[env(safe-area-inset-bottom)]"
+      className="grid grid-cols-3 border-t border-slate-800 bg-slate-950/90 pb-[env(safe-area-inset-bottom)]"
       data-testid="tabbar"
     >
       {TABS.map((tab) => {

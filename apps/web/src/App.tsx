@@ -10,6 +10,7 @@ import { Hud } from "./ui/Hud.js";
 import { TabBar } from "./ui/TabBar.js";
 import { MapScreen } from "./screens/MapScreen.js";
 import { BattleScreen } from "./screens/BattleScreen.js";
+import { HeroScreen } from "./screens/HeroScreen.js";
 
 export function App() {
   const { screen, error, status } = useGameStore();
@@ -36,6 +37,13 @@ export function App() {
           }`}
         >
           <BattleScreen />
+        </div>
+        <div
+          className={`absolute inset-0 flex flex-col ${
+            screen === "hero" ? "" : "invisible pointer-events-none"
+          }`}
+        >
+          <HeroScreen />
         </div>
       </main>
       {error && (

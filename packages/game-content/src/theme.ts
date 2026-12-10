@@ -32,6 +32,7 @@ export type ThemePack = z.infer<typeof ThemePackSchema>;
 export const REQUIRED_UI_KEYS = [
   "tab.map",
   "tab.battle",
+  "tab.hero",
   "hud.online",
   "hud.offline",
   "map.loading",

@@ -23,15 +23,14 @@ RUN pnpm install --frozen-lockfile
 # «...» — пакет и ЕГО зависимости (контракты/домен/контент).
 RUN pnpm --filter @hexrealms/game-server... build
 
-# Изолированный продовый каталог: prod-зависимости + workspace-пакеты
-# встроены (--legacy — актуальный API deploy в pnpm 10).
-RUN pnpm --filter @hexrealms/game-server deploy --legacy --prod /prod
-
+# Финальный образ: контур целиком (dist + node_modules из build-стейджа).
+# pnpm deploy не используем: его packlist-логика исключает файлы из
+# .gitignore — dist не попадал в образ, рантайм падал MODULE_NOT_FOUND.
 FROM node:22-alpine
 ENV NODE_ENV=production \
     PORT=7101
 WORKDIR /app
-COPY --from=build /prod ./
+COPY --from=build /app ./
 EXPOSE 7101
 USER node
 CMD ["node", "apps/game-server/dist/main.js"]

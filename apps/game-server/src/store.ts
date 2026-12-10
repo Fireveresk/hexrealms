@@ -50,7 +50,10 @@ export interface CombatEntry {
 
 export interface WorldState {
   worldId: string;
+  /** Владелец мира (создатель); только он приглашает в отряд. */
   playerId: string;
+  /** Участники отряда (issue 24); playerId — первый. */
+  memberIds: string[];
   seed: string;
   size: WorldSize;
   map: WorldMap;
@@ -112,6 +115,7 @@ export class WorldStore {
     const state: WorldState = {
       worldId: snap.worldId,
       playerId: snap.playerId,
+      memberIds: snap.memberIds.length > 0 ? [...snap.memberIds] : [snap.playerId],
       seed: snap.seed,
       size: snap.size,
       map,
@@ -155,6 +159,7 @@ export class WorldStore {
     const state: WorldState = {
       worldId,
       playerId,
+      memberIds: [playerId],
       seed,
       size,
       map,
@@ -257,6 +262,7 @@ export class WorldStore {
         : null,
       gold: state.gold,
       experience: state.experience,
+      memberIds: [...state.memberIds],
       eventCount: this.logs.get(state.worldId)?.length ?? 0,
     };
   }
@@ -271,7 +277,7 @@ export class WorldStore {
   }
 
   /** Переместить игрока (валидация — в commands.ts). В данже — внутри данжа. */
-  async movePlayer(state: WorldState, q: number, r: number): Promise<void> {
+  async movePlayer(state: WorldState, actorId: string, q: number, r: number): Promise<void> {
     if (state.dungeonRun) {
       state.dungeonRun.playerPosition = { q, r };
       this.exploreAround(
@@ -286,7 +292,7 @@ export class WorldStore {
     await this.emit(state.worldId, {
       type: "HexEntered",
       worldId: state.worldId,
-      playerId: state.playerId,
+      playerId: actorId,
       q,
       r,
       occurredAt: new Date().toISOString(),
@@ -313,6 +319,19 @@ export class WorldStore {
         summary: `Событие "${kind}" разрешено`,
         rewards: { gold, experience },
       },
+      occurredAt: new Date().toISOString(),
+    });
+    await this.saveSnapshot(state);
+  }
+
+  /** Добавить участника отряда (issue 24); эмитит PartyMemberAdded. */
+  async addPartyMember(state: WorldState, memberId: string): Promise<void> {
+    if (!state.memberIds.includes(memberId)) state.memberIds.push(memberId);
+    await this.emit(state.worldId, {
+      type: "PartyMemberAdded",
+      worldId: state.worldId,
+      playerId: state.playerId,
+      memberId,
       occurredAt: new Date().toISOString(),
     });
     await this.saveSnapshot(state);
@@ -372,6 +391,7 @@ export class WorldStore {
     const state: WorldState = {
       worldId: created.worldId,
       playerId: created.playerId,
+      memberIds: [created.playerId],
       seed: created.seed,
       size: created.size,
       map,
@@ -427,6 +447,11 @@ function applyEvent(state: WorldState, event: DomainEvent): void {
     }
     case "DungeonExited":
       state.dungeonRun = null;
+      break;
+    case "PartyMemberAdded":
+      if (!state.memberIds.includes(event.memberId)) {
+        state.memberIds.push(event.memberId);
+      }
       break;
     default:
       break;
@@ -493,5 +518,6 @@ export function buildWorldView(state: WorldState): WorldView {
     gold: state.gold,
     experience: state.experience,
     dungeonRunId: run ? run.runId : null,
+    memberIds: [...state.memberIds],
   };
 }

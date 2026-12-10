@@ -36,4 +36,8 @@ export class MemoryPersistence implements Persistence {
   getCommandResult(scopeKey: string, commandId: string): DomainEvent[] | undefined {
     return this.commandResults.get(`${scopeKey}:${commandId}`);
   }
+
+  listSnapshotsByMember(playerId: string): WorldSnapshot[] {
+    return [...this.snapshots.values()].filter((s) => s.memberIds.includes(playerId));
+  }
 }

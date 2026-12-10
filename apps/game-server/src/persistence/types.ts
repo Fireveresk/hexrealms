@@ -31,6 +31,8 @@ export interface WorldSnapshot {
   dungeonRun: DungeonRunSnapshot | null;
   gold: number;
   experience: number;
+  /** Участники отряда (issue 24); playerId — владелец (первый элемент). */
+  memberIds: string[];
   /** Сколько событий журнала уже учтено в снапшоте. */
   eventCount: number;
 }
@@ -51,6 +53,10 @@ export interface Persistence {
     scopeKey: string,
     commandId: string,
   ): DomainEvent[] | undefined | Promise<DomainEvent[] | undefined>;
+  /** Миры, где игрок — участник отряда (issue 24; для списка «мои миры»). */
+  listSnapshotsByMember(
+    playerId: string,
+  ): WorldSnapshot[] | Promise<WorldSnapshot[]>;
 }
 
 /** Для CreateWorld мир ещё не существует — скоуп владельца. */

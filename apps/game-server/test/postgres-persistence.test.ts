@@ -66,6 +66,7 @@ describe("PostgresPersistence (issue 22)", () => {
     const snap: WorldSnapshot = {
       worldId: WORLD_ID,
       playerId: PLAYER_ID,
+      memberIds: [PLAYER_ID],
       seed: "pg-contract",
       size: "small",
       playerPosition: { q: 2, r: -1 },

@@ -69,7 +69,9 @@ export class CommandHandler {
     playerId: string,
   ): Promise<{ state: WorldState } | CommandResult> {
     const state = await this.store.get(worldId);
-    if (!state || state.playerId !== playerId) {
+    // Кооп (issue 24): мир доступен любому участнику отряда; владелец
+    // (state.playerId) — тот же, кто создал мир и кто приглашает.
+    if (!state || !state.memberIds.includes(playerId)) {
       // 404-семантика: не раскрываем существование чужого мира.
       return reject("invalid_command", "мир не найден");
     }
@@ -101,7 +103,7 @@ export class CommandHandler {
           return reject("impassable_terrain", `местность ${tile.terrain} непроходима`);
         }
         const before = this.store.getEvents(state.worldId).length;
-        await this.store.movePlayer(state, command.to.q, command.to.r);
+        await this.store.movePlayer(state, playerId, command.to.q, command.to.r);
         return {
           ok: true,
           events: this.store.getEvents(state.worldId).slice(before) as DomainEvent[],
@@ -161,7 +163,7 @@ export class CommandHandler {
       }
       case "ExitDungeon": {
         const state = await this.store.findByDungeonRun(command.dungeonRunId);
-        if (!state || state.playerId !== playerId || !state.dungeonRun) {
+        if (!state || !state.memberIds.includes(playerId) || !state.dungeonRun) {
           return reject("invalid_state_transition", "активный данж не найден");
         }
         // Портал возврата — стартовый гекс данжа (issue 15).
@@ -176,9 +178,29 @@ export class CommandHandler {
           deduplicated: false,
         };
       }
+      case "InviteToParty": {
+        const owned = await this.ownedWorld(command.worldId, playerId);
+        if (!("state" in owned)) return owned;
+        const { state } = owned;
+        if (state.playerId !== playerId) {
+          return reject("not_owner", "приглашать в отряд может только владелец мира");
+        }
+        if (state.memberIds.includes(command.playerId)) {
+          return reject("already_member", "игрок уже в отряде");
+        }
+        const before = this.store.getEvents(state.worldId).length;
+        await this.store.addPartyMember(state, command.playerId);
+        return {
+          ok: true,
+          events: this.store.getEvents(state.worldId).slice(before) as DomainEvent[],
+          deduplicated: false,
+        };
+      }
       case "SubmitCombatAction": {
         const entry = this.store.getCombat(command.combatId);
-        if (!entry || entry.playerId !== playerId) {
+        const entryWorld = entry ? await this.store.get(entry.worldId) : undefined;
+        // Кооп: действовать в бою может любой участник отряда мира (issue 24).
+        if (!entry || !entryWorld || !entryWorld.memberIds.includes(playerId)) {
           return reject("combat_not_found", "бой не найден");
         }
         return this.advanceCombat(entry, command.action);

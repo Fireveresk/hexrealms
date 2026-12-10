@@ -58,7 +58,8 @@ function bearerToken(req: IncomingMessage): string | null {
 }
 
 export function createGameServer(options: GameServerOptions = {}) {
-  const store = new WorldStore(options.persistence ?? new MemoryPersistence());
+  const persistence = options.persistence ?? new MemoryPersistence();
+  const store = new WorldStore(persistence);
   const handler = new CommandHandler(store);
   const players = options.players ?? new MemoryPlayerDirectory();
 
@@ -216,6 +217,34 @@ export function createGameServer(options: GameServerOptions = {}) {
       return;
     }
 
+    // Issue 24: миры, где игрок — участник отряда (владелец или приглашённый).
+    if (req.method === "GET" && path === "/v1/worlds/mine") {
+      let playerId: string;
+      if (options.auth) {
+        try {
+          playerId = (await authenticate(req)).playerId;
+        } catch {
+          res.statusCode = 401;
+          res.end(JSON.stringify({ code: "unauthorized", message: "невалидный или отсутствующий токен" }));
+          return;
+        }
+      } else {
+        playerId = ANON_PLAYER_ID;
+      }
+      const snapshots = await persistence.listSnapshotsByMember(playerId);
+      res.end(
+        JSON.stringify(
+          snapshots.map((snap) => ({
+            worldId: snap.worldId,
+            ownerId: snap.playerId,
+            seed: snap.seed,
+            size: snap.size,
+          })),
+        ),
+      );
+      return;
+    }
+
     const viewMatch = path.match(/^\/v1\/worlds\/([0-9a-f-]+)\/view$/);
     if (req.method === "GET" && viewMatch) {
       let playerId: string;
@@ -231,8 +260,8 @@ export function createGameServer(options: GameServerOptions = {}) {
         playerId = ANON_PLAYER_ID;
       }
       const state = await store.get(viewMatch[1]!);
-      // Issue 10: владение миром; чужой мир неотличен от несуществующего.
-      if (!state || state.playerId !== playerId) {
+      // Issue 24: доступ — любому участнику отряда; чужой мир неотличим от несуществующего.
+      if (!state || !state.memberIds.includes(playerId)) {
         res.statusCode = 404;
         res.end(JSON.stringify({ error: "мир не найден" }));
         return;
@@ -292,7 +321,7 @@ export function createGameServer(options: GameServerOptions = {}) {
         }
       }
       const state = await store.get(worldId);
-      if (!state || state.playerId !== playerId) {
+      if (!state || !state.memberIds.includes(playerId)) {
         ws.close(4403, "мир не найден или чужой");
         return;
       }

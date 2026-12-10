@@ -9,6 +9,7 @@ function makeView(overrides: Partial<WorldView> = {}): WorldView {
   return {
     worldId: "11111111-2222-4333-8444-555555555555",
     playerId: "00000000-0000-0000-0000-000000000000",
+    memberIds: ["00000000-0000-0000-0000-000000000000"],
     size: "small",
     playerPosition: { q: 0, r: 0 },
     hexes: [

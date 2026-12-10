@@ -121,6 +121,17 @@ export const SubmitCombatActionCommandSchema = z
   .strict();
 export type SubmitCombatActionCommand = z.infer<typeof SubmitCombatActionCommandSchema>;
 
+/** Кооп (Sprint 2, issue 24): владелец приглашает игрока в отряд мира. */
+export const InviteToPartyCommandSchema = z
+  .object({
+    type: z.literal("InviteToParty"),
+    commandId: z.string().uuid().optional(),
+    worldId: z.string().uuid(),
+    playerId: z.string().uuid(),
+  })
+  .strict();
+export type InviteToPartyCommand = z.infer<typeof InviteToPartyCommandSchema>;
+
 export const CommandSchema = z.discriminatedUnion("type", [
   CreateWorldCommandSchema,
   MoveToCommandSchema,
@@ -128,6 +139,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
   EnterDungeonCommandSchema,
   ExitDungeonCommandSchema,
   SubmitCombatActionCommandSchema,
+  InviteToPartyCommandSchema,
 ]);
 export type Command = z.infer<typeof CommandSchema>;
 
@@ -290,6 +302,18 @@ export const CombatStartedEventSchema = z
   .strict();
 export type CombatStartedEvent = z.infer<typeof CombatStartedEventSchema>;
 
+/** Игрок вступил в отряд мира (issue 24). memberIds в WorldView — из проекции. */
+export const PartyMemberAddedEventSchema = z
+  .object({
+    type: z.literal("PartyMemberAdded"),
+    worldId: z.string().uuid(),
+    playerId: z.string().uuid(),
+    memberId: z.string().uuid(),
+    occurredAt: z.string(),
+  })
+  .strict();
+export type PartyMemberAddedEvent = z.infer<typeof PartyMemberAddedEventSchema>;
+
 export const DomainEventSchema = z.discriminatedUnion("type", [
   WorldCreatedEventSchema,
   HexEnteredEventSchema,
@@ -298,6 +322,7 @@ export const DomainEventSchema = z.discriminatedUnion("type", [
   DungeonExitedEventSchema,
   CombatStartedEventSchema,
   CombatActionResolvedEventSchema,
+  PartyMemberAddedEventSchema,
 ]);
 export type DomainEvent = z.infer<typeof DomainEventSchema>;
 
@@ -338,6 +363,9 @@ export const WorldViewSchema = z
     /** Активный забег данжа (issue 15); клиент восстанавливает кнопку
      * портала после reload. null — игрок в мире. */
     dungeonRunId: z.string().uuid().nullable(),
+    /** Участники отряда (issue 24): владелец первым; ходы свободные —
+     * любой участник двигает общую позицию отряда. */
+    memberIds: z.array(z.string().uuid()),
   })
   .strict();
 export type WorldView = z.infer<typeof WorldViewSchema>;
@@ -359,6 +387,8 @@ export const CommandRejectionSchema = z
       "combat_not_found",
       "unknown_ability",
       "target_not_found",
+      "not_owner",
+      "already_member",
       "unauthorized",
     ]),
     message: z.string(),

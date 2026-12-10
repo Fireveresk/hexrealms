@@ -40,6 +40,7 @@ export const worlds = pgTable("worlds", {
   dungeonRun: jsonb("dungeon_run").$type<WorldSnapshot["dungeonRun"]>(),
   gold: integer("gold").notNull().default(0),
   experience: integer("experience").notNull().default(0),
+  memberIds: jsonb("member_ids").$type<string[]>().notNull().default([]),
   eventCount: integer("event_count").notNull().default(0),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
@@ -90,6 +91,10 @@ CREATE TABLE IF NOT EXISTS worlds (
   event_count integer NOT NULL DEFAULT 0,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE worlds ADD COLUMN IF NOT EXISTS member_ids jsonb NOT NULL DEFAULT '[]';
+-- Старые миры: отряд = владелец (member_ids='[]' до миграции быть не могло
+-- валидно: владелец всегда участник).
+UPDATE worlds SET member_ids = jsonb_build_array(player_id::text) WHERE member_ids = '[]'::jsonb;
 CREATE TABLE IF NOT EXISTS world_events (
   world_id uuid NOT NULL,
   seq integer NOT NULL,
@@ -160,6 +165,7 @@ export class PostgresPersistence implements Persistence {
         dungeonRun: s.dungeonRun,
         gold: s.gold,
         experience: s.experience,
+        memberIds: s.memberIds,
         eventCount: s.eventCount,
         updatedAt: new Date(),
       })
@@ -176,6 +182,7 @@ export class PostgresPersistence implements Persistence {
           dungeonRun: s.dungeonRun,
           gold: s.gold,
           experience: s.experience,
+          memberIds: s.memberIds,
           eventCount: s.eventCount,
           updatedAt: new Date(),
         },
@@ -197,8 +204,30 @@ export class PostgresPersistence implements Persistence {
       dungeonRun: row.dungeonRun ?? null,
       gold: row.gold,
       experience: row.experience,
+      memberIds: row.memberIds,
       eventCount: row.eventCount,
     };
+  }
+
+  async listSnapshotsByMember(playerId: string): Promise<WorldSnapshot[]> {
+    const rows = await this.db
+      .select()
+      .from(worlds)
+      .where(sql`${worlds.memberIds} @> ${JSON.stringify([playerId])}::jsonb`);
+    return rows.map((row) => ({
+      worldId: row.id,
+      playerId: row.playerId,
+      seed: row.seed,
+      size: row.size as WorldSnapshot["size"],
+      playerPosition: { q: row.positionQ, r: row.positionR },
+      explored: row.explored,
+      resolvedEvents: row.resolvedEvents,
+      dungeonRun: row.dungeonRun ?? null,
+      gold: row.gold,
+      experience: row.experience,
+      memberIds: row.memberIds,
+      eventCount: row.eventCount,
+    }));
   }
 
   async recordCommandResult(

@@ -2,8 +2,9 @@
  * e2e по 8 критериям MVP-приёмки (issue 20).
  *
  * Сценарии 1–7 покрывают строки плана Sprint 1:
- *   1 — регистрация/вход (D7): анонимный режим без JWT (в тестовой среде auth
- *       не сконфигурирован; путь Supabase JWT покрыт серверными auth.test.ts);
+ *   1 — регистрация/вход (D7): own-auth (e2e-сервер поднят с AUTH_MODE=own,
+ *       спеки регистрируют игроков через /v1/auth/register; Supabase-путь —
+ *       в серверных auth.test.ts);
  *   2 — create/resume: создание мира и persist после refresh;
  *   3 — движение: legal-ход через UI + отказ не-соседнего/непроходимого по API;
  *   4 — fog of war: проекция не содержит скрытых гексов, visible ⊆ радиуса обзора;
@@ -28,29 +29,39 @@ import {
   type WorldMap,
 } from "@hexrealms/game-domain";
 import type { WorldView } from "@hexrealms/game-contracts";
+import { API, bootClient as bootClientBase, register, type Player } from "./helpers";
 
-const API = process.env.VITE_API_URL ?? "http://localhost:7101";
 /** Радиус обзора сервера (apps/game-server/src/store.ts). */
 const VISIBLE_RADIUS = 2;
 
 // ---------------------------------------------------------------------------
-// API-хелперы (те же endpoint'ы, что использует клиент)
+// API-хелперы (те же endpoint'ы, что использует клиент; issue 8: own-auth,
+// каждый тест работает от зарегистрированного игрока)
 // ---------------------------------------------------------------------------
 
-async function postCommand(request: APIRequestContext, command: unknown): Promise<Response> {
-  return request.post(`${API}/v1/commands`, { data: command });
+async function postCommand(
+  request: APIRequestContext,
+  player: Player,
+  command: unknown,
+): Promise<Response> {
+  return request.post(`${API}/v1/commands`, {
+    data: command,
+    headers: { authorization: `Bearer ${player.token}` },
+  });
 }
 
-async function createWorld(request: APIRequestContext, seed: string): Promise<string> {
-  const res = await postCommand(request, { type: "CreateWorld", seed, size: "small" });
+async function createWorld(request: APIRequestContext, player: Player, seed: string): Promise<string> {
+  const res = await postCommand(request, player, { type: "CreateWorld", seed, size: "small" });
   const text = await res.text();
   expect(res.status(), `CreateWorld seed=${seed}: ${text}`).toBe(200);
   const body = JSON.parse(text) as { events: { type: string; worldId: string }[] };
   return body.events.find((e) => e.type === "WorldCreated")!.worldId;
 }
 
-async function getView(request: APIRequestContext, worldId: string): Promise<WorldView> {
-  const res = await request.get(`${API}/v1/worlds/${worldId}/view`);
+async function getView(request: APIRequestContext, player: Player, worldId: string): Promise<WorldView> {
+  const res = await request.get(`${API}/v1/worlds/${worldId}/view`, {
+    headers: { authorization: `Bearer ${player.token}` },
+  });
   expect(res.status()).toBe(200);
   return (await res.json()) as WorldView;
 }
@@ -80,6 +91,7 @@ function seedWithEvent(
 /** Ходы по шагам к цели от текущей позиции (только проходимые гексы). */
 async function walkTo(
   request: APIRequestContext,
+  player: Player,
   worldId: string,
   map: WorldMap,
   from: AxialCoord,
@@ -93,7 +105,7 @@ async function walkTo(
     // Узлы пути могут нести лишние поля (id/kind у событий) — strict-схема
     // команды их отклонит; нормализуем до {q, r}.
     const to = { q: step.q, r: step.r };
-    const res = await postCommand(request, { type: "MoveTo", worldId, to });
+    const res = await postCommand(request, player, { type: "MoveTo", worldId, to });
     expect(res.status(), JSON.stringify(to) + ": " + (await res.text())).toBe(200);
   }
 }
@@ -102,17 +114,9 @@ async function walkTo(
 // UI-хелперы
 // ---------------------------------------------------------------------------
 
-/** Поднимает клиент на уже созданном мире (путь resume через localStorage). */
-async function bootClient(page: Page, worldId: string): Promise<void> {
-  await page.addInitScript((id) => {
-    localStorage.setItem("hexrealms.worldId", id);
-    localStorage.removeItem("hexrealms.token"); // анонимный режим
-  }, worldId);
-  await page.goto("/");
-  await expect(page.getByTestId("hud")).toBeVisible();
-  // Ходы через API дойдут до клиента только по WS — дожидаемся подключения
-  // (текст «онлайн» — в обёртке точки соединения).
-  await expect(page.getByTestId("hud")).toContainText("онлайн");
+/** Поднимает клиент на уже созданном мире от имени игрока (issue 8). */
+async function bootClient(page: Page, worldId: string, player: Player): Promise<void> {
+  await bootClientBase(page, worldId, player);
 }
 
 async function waitPosition(page: Page, q: number, r: number): Promise<void> {
@@ -124,18 +128,36 @@ function goldOf(text: string): number {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Регистрация/вход (D7): анонимный доступ в MVP-среде
+// 1. Регистрация/вход (D7): own-auth в e2e-среде (issue 8)
 // ---------------------------------------------------------------------------
 
-test("критерий 1: вход без JWT работает (анонимный режим)", async ({ request }) => {
-  const res = await postCommand(request, { type: "CreateWorld", seed: "mvp-auth", size: "small" });
+test("критерий 1: без токена — 401, регистрация выдаёт работающий токен", async ({
+  request,
+}) => {
+  // Без токена команды и /v1/me отклоняются.
+  const anon = await request.post(`${API}/v1/commands`, {
+    data: { type: "CreateWorld", seed: "mvp-auth", size: "small" },
+  });
+  expect(anon.status()).toBe(401);
+  expect(((await anon.json()) as { code: string }).code).toBe("unauthorized");
+  const meAnon = await request.get(`${API}/v1/me`);
+  expect(meAnon.status()).toBe(401);
+
+  // Регистрация: 201 + токен, с которым команды проходят.
+  const player = await register(request, "mvp-auth");
+  const res = await postCommand(request, player, {
+    type: "CreateWorld",
+    seed: "mvp-auth",
+    size: "small",
+  });
   expect(res.status()).toBe(200);
   const body = (await res.json()) as { events: { type: string }[] };
   expect(body.events.some((e) => e.type === "WorldCreated")).toBe(true);
-  // В тестовой среде auth не настроен: /v1/me честно говорит 503,
-  // а команды проходят анонимно. Supabase JWT-путь — в auth.test.ts сервера.
-  const me = await request.get(`${API}/v1/me`);
-  expect(me.status()).toBe(503);
+  const me = await request.get(`${API}/v1/me`, {
+    headers: { authorization: `Bearer ${player.token}` },
+  });
+  expect(me.status()).toBe(200);
+  expect(((await me.json()) as { playerId: string }).playerId).toBe(player.playerId);
 });
 
 // ---------------------------------------------------------------------------
@@ -143,19 +165,20 @@ test("критерий 1: вход без JWT работает (анонимны
 // ---------------------------------------------------------------------------
 
 test("критерий 2: создание мира и возобновление после reload", async ({ page, request }) => {
+  const player = await register(request, "mvp-resume");
   const { map } = (() => {
     const seed = "mvp-resume-0";
     return { map: generateWorld(seed, { size: "small" }) };
   })();
-  const worldId = await createWorld(request, "mvp-resume-0");
-  await bootClient(page, worldId);
+  const worldId = await createWorld(request, player, "mvp-resume-0");
+  await bootClient(page, worldId, player);
   await waitPosition(page, map.spawn.q, map.spawn.r);
 
   // Шаг на проходимого соседа → позиция в HUD меняется.
   const step = Object.values(map.tiles).find(
     (t) => hexDistance(t, map.spawn) === 1 && t.passable,
   )!;
-  await postCommand(request, { type: "MoveTo", worldId, to: { q: step.q, r: step.r } });
+  await postCommand(request, player, { type: "MoveTo", worldId, to: { q: step.q, r: step.r } });
   await waitPosition(page, step.q, step.r);
 
   // Reload: мир тот же, позиция сохранилась (persist после refresh).
@@ -191,9 +214,10 @@ test("критерий 3: legal-ход по клику, не-соседний и
     if (hasBadPair && hasBattle) chosen = { seed, map };
   }
   expect(chosen, "нужен сид с боевым событием и непроходимой клеткой").toBeTruthy();
+  const player = await register(request, "mvp-move");
   const { seed, map } = chosen!;
-  const worldId = await createWorld(request, seed);
-  await bootClient(page, worldId);
+  const worldId = await createWorld(request, player, seed);
+  await bootClient(page, worldId, player);
   await waitPosition(page, map.spawn.q, map.spawn.r);
 
   // Legal-ход через UI: клик по правому соседу (pointy-top, HEX_SIZE=22 → dx≈38).
@@ -207,13 +231,17 @@ test("критерий 3: legal-ход по клику, не-соседний и
     await waitPosition(page, right.q, right.r);
 
     // Ход обратно по API, чтобы следующие проверки были от спавна.
-    await postCommand(request, { type: "MoveTo", worldId, to: { q: map.spawn.q, r: map.spawn.r } });
+    await postCommand(request, player, {
+      type: "MoveTo",
+      worldId,
+      to: { q: map.spawn.q, r: map.spawn.r },
+    });
     await waitPosition(page, map.spawn.q, map.spawn.r);
   }
 
   // Не-соседний ход отклонён.
   const far = Object.values(map.tiles).find((t) => hexDistance(t, map.spawn) >= 3 && t.passable)!;
-  const notAdjacent = await postCommand(request, {
+  const notAdjacent = await postCommand(request, player, {
     type: "MoveTo",
     worldId,
     to: { q: far.q, r: far.r },
@@ -233,9 +261,9 @@ test("критерий 3: legal-ход по клику, не-соседний и
   );
   expect(nextToBad, "рядом со спавном должна быть непроходимая клетка").toBeTruthy();
   const bad = tiles.find((t) => !t.passable && hexDistance(t, nextToBad!) === 1)!;
-  await walkTo(request, worldId, map, map.spawn, { q: nextToBad.q, r: nextToBad.r });
+  await walkTo(request, player, worldId, map, map.spawn, { q: nextToBad.q, r: nextToBad.r });
   await waitPosition(page, nextToBad.q, nextToBad.r);
-  const impassable = await postCommand(request, {
+  const impassable = await postCommand(request, player, {
     type: "MoveTo",
     worldId,
     to: { q: bad!.q, r: bad!.r },
@@ -251,8 +279,9 @@ test("критерий 3: legal-ход по клику, не-соседний и
 test("критерий 4: проекция содержит только explored/visible, visible ⊆ радиуса", async ({
   request,
 }) => {
-  const worldId = await createWorld(request, "mvp-fog-0");
-  const view = await getView(request, worldId);
+  const player = await register(request, "mvp-fog");
+  const worldId = await createWorld(request, player, "mvp-fog-0");
+  const view = await getView(request, player, worldId);
   const pos = view.playerPosition;
   for (const hex of view.hexes) {
     expect(["explored", "visible"]).toContain(hex.fog);
@@ -271,12 +300,13 @@ test("критерий 4: проекция содержит только explore
 // ---------------------------------------------------------------------------
 
 test("критерий 5: данж — вход, портал возврата, выход", async ({ page, request }) => {
+  const player = await register(request, "mvp-dungeon");
   const { seed, map, event } = seedWithEvent("dungeon", "mvp-dungeon", 3);
-  const worldId = await createWorld(request, seed);
-  await bootClient(page, worldId);
+  const worldId = await createWorld(request, player, seed);
+  await bootClient(page, worldId, player);
   await waitPosition(page, map.spawn.q, map.spawn.r);
 
-  await walkTo(request, worldId, map, map.spawn, event);
+  await walkTo(request, player, worldId, map, map.spawn, event);
   await waitPosition(page, event.q, event.r);
 
   // Кнопка события на месте игрока: вход через UI.
@@ -308,6 +338,7 @@ test("критерий 5: данж — вход, портал возврата, 
 
 test("критерий 6: бой через UI до победы, награды приходят в HUD", async ({ page, request }) => {
   test.setTimeout(180_000);
+  const player = await register(request, "mvp-battle");
   let won = false;
 
   // Герой 1 уровня не выигрывает каждый бой (1–2 врага, тир 1–3): ходим по
@@ -325,13 +356,13 @@ test("критерий 6: бой через UI до победы, награды
       .filter((e) => e.kind === "battle")
       .sort((a, b) => hexDistance(map.spawn, a) - hexDistance(map.spawn, b));
 
-    const worldId = await createWorld(request, seed);
-    await bootClient(page, worldId);
+    const worldId = await createWorld(request, player, seed);
+    await bootClient(page, worldId, player);
     const goldBefore = goldOf(await page.getByTestId("hud-gold").innerText());
     let position = map.spawn;
 
     for (const event of battles) {
-      await walkTo(request, worldId, map, position, event);
+      await walkTo(request, player, worldId, map, position, event);
       await waitPosition(page, event.q, event.r);
       position = event;
 
@@ -377,7 +408,12 @@ test("критерий 6: бой через UI до победы, награды
 // 7. Desktop / tablet / mobile viewport
 // ---------------------------------------------------------------------------
 
-test("критерий 7: раскладка на desktop, tablet и mobile", async ({ page }) => {
+test("критерий 7: раскладка на desktop, tablet и mobile", async ({ page, request }) => {
+  const player = await register(request, "mvp-layout");
+  // Токен в localStorage до загрузки: клиент сам создаст мир (issue 8).
+  await page.addInitScript((token) => {
+    localStorage.setItem("hexrealms.token", token);
+  }, player.token);
   const viewports = [
     { width: 1280, height: 720 }, // desktop
     { width: 834, height: 1112 }, // tablet

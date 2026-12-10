@@ -2,10 +2,17 @@
  * e2e-smoke клиентской оболочки (issue 17):
  * загрузка, HUD, создание мира, Phaser-канвас, навигация таб-баром,
  * мобильная раскладка.
+ * Issue 8: e2e-сервер в own-auth — регистрируем игрока и кладём токен
+ * в localStorage до загрузки; клиент сам создаёт мир.
  */
 import { expect, test } from "playwright/test";
+import { register } from "./helpers";
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page, request }) => {
+  const player = await register(request, "e2e-shell");
+  await page.addInitScript((token) => {
+    localStorage.setItem("hexrealms.token", token);
+  }, player.token);
   await page.goto("/");
 });
 

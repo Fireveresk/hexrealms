@@ -2,12 +2,23 @@
  * e2e ввода на hex-карте (issue 18): клик по соседнему доступному гексу
  * выполняет ход (сервер авторитетен, позиция в HUD меняется).
  * Геометрия pointy-top из WorldScene: HEX_SIZE=22, сосед (1,0) → dx=38.1.
+ * Issue 8: e2e-сервер в own-auth — токен кладём в localStorage до goto,
+ * клиент сам создаст мир (спавн мира [0,0]).
  */
 import { expect, test } from "playwright/test";
+import { register } from "./helpers";
 
-test("клик по соседнему гексу — ход, HUD показывает новую позицию", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 720 });
+async function bootAnonWorld(page: import("playwright/test").Page, request: import("playwright/test").APIRequestContext): Promise<void> {
+  const player = await register(request, "e2e-map-input");
+  await page.addInitScript((token) => {
+    localStorage.setItem("hexrealms.token", token);
+  }, player.token);
   await page.goto("/");
+}
+
+test("клик по соседнему гексу — ход, HUD показывает новую позицию", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await bootAnonWorld(page, request);
   // Мир загружен и камера отцентрирована на игроке (спавн [0,0]).
   await expect(page.getByTestId("hud-position")).toHaveText("[0, 0]");
   // Phaser-стартует после первой проекции: ждём, пока сцена реально
@@ -24,8 +35,8 @@ test("клик по соседнему гексу — ход, HUD показыв
   await expect(page.getByTestId("hud-position")).toHaveText("[1, 0]");
 });
 
-test("индикация ходов: у соседей спавна есть кольца доступности", async ({ page }) => {
-  await page.goto("/");
+test("индикация ходов: у соседей спавна есть кольца доступности", async ({ page, request }) => {
+  await bootAnonWorld(page, request);
   await expect(page.getByTestId("hud-position")).toBeVisible();
   // Косвенная проверка через данные сцены: у всех 6 соседей moveTarget.
   // (Визуальные кольца — canvas; точность геометрии покрыта юнит-тестами.)

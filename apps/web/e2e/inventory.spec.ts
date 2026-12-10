@@ -13,15 +13,23 @@ import {
   type WorldMap,
 } from "@hexrealms/game-domain";
 import type { WorldView } from "@hexrealms/game-contracts";
+import { API, register, type Player } from "./helpers";
 
-const API = process.env.VITE_API_URL ?? "http://localhost:7101";
-
-async function postCommand(request: APIRequestContext, command: unknown): Promise<Response> {
-  return request.post(`${API}/v1/commands`, { data: command });
+async function postCommand(
+  request: APIRequestContext,
+  player: Player,
+  command: unknown,
+): Promise<Response> {
+  return request.post(`${API}/v1/commands`, {
+    data: command,
+    headers: { authorization: `Bearer ${player.token}` },
+  });
 }
 
-async function getView(request: APIRequestContext, worldId: string): Promise<WorldView> {
-  const res = await request.get(`${API}/v1/worlds/${worldId}/view`);
+async function getView(request: APIRequestContext, player: Player, worldId: string): Promise<WorldView> {
+  const res = await request.get(`${API}/v1/worlds/${worldId}/view`, {
+    headers: { authorization: `Bearer ${player.token}` },
+  });
   expect(res.status()).toBe(200);
   return (await res.json()) as WorldView;
 }
@@ -46,6 +54,7 @@ function seedWithLoot(): { seed: string; map: WorldMap; loot: { id: string; q: n
 
 async function walkTo(
   request: APIRequestContext,
+  player: Player,
   worldId: string,
   map: WorldMap,
   target: { q: number; r: number },
@@ -55,7 +64,7 @@ async function walkTo(
   });
   expect(path, "путь до сокровища должен существовать").not.toBeNull();
   for (const step of path!.slice(1)) {
-    const res = await postCommand(request, {
+    const res = await postCommand(request, player, {
       type: "MoveTo",
       worldId,
       to: { q: step.q, r: step.r },
@@ -64,24 +73,28 @@ async function walkTo(
   }
 }
 
-async function bootClient(page: Page, worldId: string): Promise<void> {
-  await page.addInitScript((id) => {
-    localStorage.setItem("hexrealms.worldId", id);
-    localStorage.removeItem("hexrealms.token");
-  }, worldId);
+async function bootClient(page: Page, worldId: string, player: Player): Promise<void> {
+  await page.addInitScript(
+    ([id, token]) => {
+      localStorage.setItem("hexrealms.worldId", id);
+      localStorage.setItem("hexrealms.token", token);
+    },
+    [worldId, player.token] as [string, string],
+  );
   await page.goto("/");
   await expect(page.getByTestId("hud")).toBeVisible();
   await expect(page.getByTestId("hud")).toContainText("онлайн");
 }
 
 test("инвентарь: сокровище → предмет → экипировка через UI", async ({ page, request }) => {
+  const player = await register(request, "e2e-inventory");
   const { seed, map, loot } = seedWithLoot();
-  const res = await postCommand(request, { type: "CreateWorld", seed, size: "small" });
+  const res = await postCommand(request, player, { type: "CreateWorld", seed, size: "small" });
   expect(res.status()).toBe(200);
   const worldId = ((await res.json()) as { events: { worldId: string }[] }).events[0]!.worldId;
 
-  await walkTo(request, worldId, map, loot);
-  await bootClient(page, worldId);
+  await walkTo(request, player, worldId, map, loot);
+  await bootClient(page, worldId, player);
 
   // Разрешаем сокровище кнопкой события — предмет падает в инвентарь.
   const action = page.getByTestId("event-action");
@@ -91,7 +104,7 @@ test("инвентарь: сокровище → предмет → экипир
   await expect(inventory).toBeVisible();
 
   // Экипируем единственный предмет кликом.
-  const view = await getView(request, worldId);
+  const view = await getView(request, player, worldId);
   expect(view.inventory.items.length).toBe(1);
   const itemId = view.inventory.items[0]!;
   const itemButton = page.getByTestId(`item-${itemId}`);
@@ -99,7 +112,7 @@ test("инвентарь: сокровище → предмет → экипир
   await itemButton.click();
 
   // Экипировка заняла свой слот — видно и через API, и пометкой ✓ в UI.
-  const equipped = await getView(request, worldId);
+  const equipped = await getView(request, player, worldId);
   const slot = equipped.inventory.equipment;
   expect(slot.weapon === itemId || slot.armor === itemId || slot.accessory === itemId).toBe(true);
   await expect(itemButton).toContainText("✓");

@@ -22,9 +22,11 @@ export default defineConfig({
         },
         {
           // Игровой сервер из собранного dist (требуется pnpm build).
+          // Issue 8 (e2e коопа): own-auth, чтобы два браузера были разными
+          // игроками; спеки регистрируются через /v1/auth/register.
           command: "node ../game-server/dist/main.js",
           url: `${API_URL}/v1/health`,
-          env: { PORT: "7101" },
+          env: { PORT: "7101", AUTH_MODE: "own", AUTH_SECRET: "e2e-test-secret" },
           reuseExistingServer: !process.env.CI,
           timeout: 60_000,
         },

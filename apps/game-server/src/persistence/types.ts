@@ -17,6 +17,10 @@ export interface DungeonRunSnapshot {
   seed: string;
   playerPosition: { q: number; r: number };
   explored: string[];
+  /** Разрешённые события данжа (issue 6); у старых снапшотов нет — пусто. */
+  resolvedEvents?: string[] | undefined;
+  /** Позиции мобов-патрулей (issue 6): eventId → текущая позиция. */
+  mobPositions?: Record<string, { q: number; r: number }> | undefined;
 }
 
 /** Снапшот состояния мира. pendingEvents не хранятся — выводятся из карты. */

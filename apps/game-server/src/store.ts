@@ -38,6 +38,10 @@ export interface DungeonRunState {
   map: WorldMap;
   playerPosition: { q: number; r: number };
   explored: Set<string>;
+  /** Разрешённые события данжа (issue 6). */
+  resolvedEvents: Set<string>;
+  /** Текущие позиции мобов: eventId → позиция (патрули двигаются). */
+  mobPositions: Map<string, { q: number; r: number }>;
 }
 
 /** Активный бой (issue 16). In-memory: бой — короткая сессия. */
@@ -48,6 +52,8 @@ export interface CombatEntry {
   /** Событие боя, которое бой разрешает при победе (null — данж-враги). */
   eventId: string | null;
   combat: Combat;
+  /** Множитель наград (issue 6): данж ×2, мини-босс ×3; по умолчанию 1. */
+  rewardsMultiplier?: number;
 }
 
 export interface WorldState {
@@ -136,16 +142,30 @@ export class WorldStore {
       ),
       resolvedEvents: new Set(snap.resolvedEvents),
       explored: new Set(snap.explored),
-      dungeonRun: snap.dungeonRun
-        ? {
-            runId: snap.dungeonRun.runId,
-            eventId: snap.dungeonRun.eventId,
-            seed: snap.dungeonRun.seed,
-            map: generateWorld(snap.dungeonRun.seed, { radius: DUNGEON_RADIUS }),
-            playerPosition: snap.dungeonRun.playerPosition,
-            explored: new Set(snap.dungeonRun.explored),
+      dungeonRun: (() => {
+        const run = snap.dungeonRun;
+        if (!run) return null;
+        const map = generateWorld(run.seed, { radius: DUNGEON_RADIUS });
+        // Позиции мобов из снапшота перекрывают стартовые из генерации.
+        const mobPositions = new Map(Object.entries(run.mobPositions ?? {}));
+        for (const event of map.events) {
+          const pos = mobPositions.get(event.id);
+          if (pos && event.kind === "battle") {
+            event.q = pos.q;
+            event.r = pos.r;
           }
-        : null,
+        }
+        return {
+          runId: run.runId,
+          eventId: run.eventId,
+          seed: run.seed,
+          map,
+          playerPosition: run.playerPosition,
+          explored: new Set(run.explored),
+          resolvedEvents: new Set(run.resolvedEvents ?? []),
+          mobPositions,
+        };
+      })(),
       gold: snap.gold,
       experience: snap.experience,
       hero: snap.hero
@@ -278,6 +298,8 @@ export class WorldStore {
             seed: state.dungeonRun.seed,
             playerPosition: state.dungeonRun.playerPosition,
             explored: [...state.dungeonRun.explored],
+            resolvedEvents: [...state.dungeonRun.resolvedEvents],
+            mobPositions: Object.fromEntries(state.dungeonRun.mobPositions),
           }
         : null,
       gold: state.gold,
@@ -383,6 +405,53 @@ export class WorldStore {
     await this.saveSnapshot(state);
   }
 
+  /**
+   * Разрешить событие данжа (issue 6): лут/сундук у ног в данже.
+   * Награды выше мировых; treasure/chest дают предмет.
+   */
+  async resolveDungeonEvent(state: WorldState, eventId: string): Promise<void> {
+    const run = state.dungeonRun!;
+    const node = run.map.events.find((e) => e.id === eventId);
+    if (!node || run.resolvedEvents.has(eventId)) {
+      throw new Error(`событие данжа ${eventId} не найдено или разрешено`);
+    }
+    run.resolvedEvents.add(eventId);
+    const h = hashString(`dungeon:${eventId}`);
+    const gold = 10 + (h % 25);
+    const experience = 6 + (h % 15);
+    state.gold += gold;
+    state.experience += experience;
+    await this.emit(state.worldId, {
+      type: "EventResolved",
+      worldId: state.worldId,
+      playerId: state.playerId,
+      eventId,
+      outcome: {
+        summary: `Данж: событие "${node.kind}" разрешено`,
+        rewards: { gold, experience },
+      },
+      occurredAt: new Date().toISOString(),
+    });
+    if (node.kind === "treasure" || node.kind === "chest") {
+      const item = ITEMS[h % ITEMS.length]!;
+      if (!state.inventory.items.includes(item.id)) {
+        await this.grantItem(state, item.id);
+      }
+    }
+    await this.saveSnapshot(state);
+  }
+
+  /** Переставить моба данжа (патруль, issue 6); снапшот — на вызывающей стороне. */
+  moveDungeonMob(state: WorldState, eventId: string, to: { q: number; r: number }): void {
+    const run = state.dungeonRun;
+    if (!run) return;
+    const node = run.map.events.find((e) => e.id === eventId);
+    if (!node) return;
+    node.q = to.q;
+    node.r = to.r;
+    run.mobPositions.set(eventId, { ...to });
+  }
+
   /** Дать предмет (issue 5); эмитит ItemGained. */
   async grantItem(state: WorldState, itemId: string): Promise<void> {
     if (!state.inventory.items.includes(itemId)) state.inventory.items.push(itemId);
@@ -414,17 +483,7 @@ export class WorldStore {
   async enterDungeon(state: WorldState, eventId: string): Promise<string> {
     const runId = randomUUID();
     const seed = `dungeon:${state.worldId}:${eventId}`;
-    const map = generateWorld(seed, { radius: DUNGEON_RADIUS });
-    const explored = new Set<string>();
-    this.exploreAround(map, map.spawn, explored);
-    state.dungeonRun = {
-      runId,
-      eventId,
-      seed,
-      map,
-      playerPosition: map.spawn,
-      explored,
-    };
+    state.dungeonRun = createDungeonRun(runId, eventId, seed, this.exploreAround.bind(this));
     await this.emit(state.worldId, {
       type: "DungeonEntered",
       worldId: state.worldId,
@@ -489,6 +548,34 @@ export class WorldStore {
   }
 }
 
+/** Сборка состояния забега данжа: карта, обзор, моб-позиции (issue 6). */
+function createDungeonRun(
+  runId: string,
+  eventId: string,
+  seed: string,
+  explore: (map: WorldMap, position: { q: number; r: number }, explored: Set<string>) => void,
+): DungeonRunState {
+  const map = generateWorld(seed, { radius: DUNGEON_RADIUS });
+  const explored = new Set<string>();
+  explore(map, map.spawn, explored);
+  const mobPositions = new Map<string, { q: number; r: number }>();
+  for (const event of map.events) {
+    if (event.kind === "battle") {
+      mobPositions.set(event.id, { q: event.q, r: event.r });
+    }
+  }
+  return {
+    runId,
+    eventId,
+    seed,
+    map,
+    playerPosition: map.spawn,
+    explored,
+    resolvedEvents: new Set(),
+    mobPositions,
+  };
+}
+
 function applyEvent(state: WorldState, event: DomainEvent): void {
   switch (event.type) {
     case "HexEntered":
@@ -498,26 +585,32 @@ function applyEvent(state: WorldState, event: DomainEvent): void {
       }
       break;
     case "EventResolved":
-      state.pendingEvents.delete(event.eventId);
-      state.resolvedEvents.add(event.eventId);
+      // Маршрутизация (issue 6): события карты данжа идут в забег,
+      // мировые — в мир.
+      if (
+        state.dungeonRun &&
+        state.dungeonRun.map.events.some((e) => e.id === event.eventId)
+      ) {
+        state.dungeonRun.resolvedEvents.add(event.eventId);
+      } else {
+        state.pendingEvents.delete(event.eventId);
+        state.resolvedEvents.add(event.eventId);
+      }
       state.gold += event.outcome.rewards.gold;
       state.experience += event.outcome.rewards.experience;
       break;
     case "DungeonEntered": {
       const seed = `dungeon:${state.worldId}:${event.eventId}`;
-      const map = generateWorld(seed, { radius: DUNGEON_RADIUS });
-      const explored = new Set<string>();
-      for (const h of hexesWithin(map.spawn, VISIBLE_RADIUS)) {
-        if (map.tiles[hexKey(h)]) explored.add(hexKey(h));
-      }
-      state.dungeonRun = {
-        runId: event.dungeonRunId,
-        eventId: event.eventId,
+      state.dungeonRun = createDungeonRun(
+        event.dungeonRunId,
+        event.eventId,
         seed,
-        map,
-        playerPosition: map.spawn,
-        explored,
-      };
+        (map, position, explored) => {
+          for (const h of hexesWithin(position, VISIBLE_RADIUS)) {
+            if (map.tiles[hexKey(h)]) explored.add(hexKey(h));
+          }
+        },
+      );
       break;
     }
     case "DungeonExited":
@@ -565,8 +658,15 @@ export function buildWorldView(state: WorldState): WorldView {
   const map = run ? run.map : state.map;
   const position = run ? run.playerPosition : state.playerPosition;
   const explored = run ? run.explored : state.explored;
-  // В данже события мира не показываем (данж-механики — фаза 2).
-  const pendingEvents = run ? new Map<string, WorldEventKind>() : state.pendingEvents;
+  // В данже показываем события карты данжа (мобы/лут, issue 6);
+  // разрешённые — скрыты.
+  const pendingEvents = run
+    ? new Map<string, WorldEventKind>(
+        run.map.events
+          .filter((e) => !run.resolvedEvents.has(e.id))
+          .map((e) => [e.id, e.kind]),
+      )
+    : state.pendingEvents;
 
   const visibleNow = new Set(
     hexesWithin(position, VISIBLE_RADIUS).map(hexKey),

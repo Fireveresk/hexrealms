@@ -208,7 +208,10 @@ describe("issues 15–16 через HTTP: данж и бой", () => {
     expect(view.hexes.length).toBeGreaterThan(0);
     expect(view.hexes.length).toBeLessThanOrEqual(3 * DUNGEON_RADIUS * (DUNGEON_RADIUS + 1) + 1);
     for (const h of view.hexes) {
-      expect(h.event).toBeUndefined();
+      // Issue 6: события данжа (мобы/лут) теперь видны; мировые — по-прежнему нет.
+      if (h.event) {
+        expect(dungeonMap.events.some((e) => e.id === h.event!.id)).toBe(true);
+      }
       expect(h.fog).not.toBe("unknown");
     }
 

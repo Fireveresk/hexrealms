@@ -24,8 +24,13 @@ import {
   perkById,
   itemById,
   EQUIP_SLOTS,
+  hexDistance,
+  findPath,
   type CombatAction,
 } from "@hexrealms/game-domain";
+
+/** Радиус агро мобов данжа (issue 6): мобы в радиусе идут к игроку. */
+const AGGRO_RADIUS = 3;
 import type {
   Command,
   CommandRejection,
@@ -130,6 +135,14 @@ export class CommandHandler {
         }
         const before = this.store.getEvents(state.worldId).length;
         await this.store.movePlayer(state, playerId, command.to.q, command.to.r);
+        // Данж (issue 6): мобы реагируют на ход; контакт — немедленный бой.
+        if (state.dungeonRun) {
+          const contactEventId = this.dungeonMobPhase(state);
+          if (contactEventId) {
+            return this.startBattle(state, contactEventId, { dungeon: true });
+          }
+          await this.store.persistSnapshot(state);
+        }
         return {
           ok: true,
           events: this.store.getEvents(state.worldId).slice(before) as DomainEvent[],
@@ -140,8 +153,26 @@ export class CommandHandler {
         const owned = await this.ownedWorld(command.worldId, playerId);
         if (!("state" in owned)) return owned;
         const { state } = owned;
+        // Данж (issue 6): события карты данжа разрешаются внутри данжа.
         if (state.dungeonRun) {
-          return reject("invalid_state_transition", "сначала выйдите из данжа");
+          const run = state.dungeonRun;
+          const node = run.map.events.find((e) => e.id === command.eventId);
+          if (!node || run.resolvedEvents.has(command.eventId)) {
+            return reject("event_not_found", "событие данжа не найдено или уже разрешено");
+          }
+          if (!sameHex(run.playerPosition, node)) {
+            return reject("out_of_range", "нужно стоять на гексе события");
+          }
+          if (node.kind === "battle") {
+            return this.startBattle(state, command.eventId, { dungeon: true });
+          }
+          const before = this.store.getEvents(state.worldId).length;
+          await this.store.resolveDungeonEvent(state, command.eventId);
+          return {
+            ok: true,
+            events: this.store.getEvents(state.worldId).slice(before) as DomainEvent[],
+            deduplicated: false,
+          };
         }
         const kind = state.pendingEvents.get(command.eventId);
         if (!kind) {
@@ -269,13 +300,66 @@ export class CommandHandler {
     }
   }
 
+  /**
+   * Мобы данжа (issue 6): патрули в агро-радиусе делают шаг к игроку;
+   * контакт (игрок наступил на моба или моб дошёл до игрока) → бой.
+   * Возвращает eventId моба для немедленного боя или undefined.
+   */
+  private dungeonMobPhase(state: WorldState): string | undefined {
+    const run = state.dungeonRun!;
+    const mobs = run.map.events.filter(
+      (e) => e.kind === "battle" && !run.resolvedEvents.has(e.id),
+    );
+    // Игрок наступил на моба.
+    const stepped = mobs.find((m) => sameHex(m, run.playerPosition));
+    if (stepped) return stepped.id;
+    // Патруль: шаг к игроку для мобов в радиусе агро.
+    for (const mob of mobs) {
+      const dist = hexDistance(mob, run.playerPosition);
+      if (dist === 0 || dist > AGGRO_RADIUS) continue;
+      const path = findPath({ q: mob.q, r: mob.r }, run.playerPosition, {
+        isPassable: (h) => run.map.tiles[hexKey(h)]?.passable ?? false,
+      });
+      if (!path || path.length < 2) continue;
+      const next = path[1]!;
+      const occupied = mobs.some(
+        (o) => o.id !== mob.id && o.q === next.q && o.r === next.r,
+      );
+      if (!occupied) this.store.moveDungeonMob(state, mob.id, next);
+      if (next.q === run.playerPosition.q && next.r === run.playerPosition.r) {
+        return mob.id;
+      }
+    }
+    return undefined;
+  }
+
+  /** Мини-босс данжа (issue 6): самый удалённый от входа моб — детерминированно. */
+  private dungeonBossId(state: WorldState): string | undefined {
+    const run = state.dungeonRun;
+    if (!run) return undefined;
+    const mobs = run.map.events.filter(
+      (e) => e.kind === "battle" && !run.resolvedEvents.has(e.id),
+    );
+    if (mobs.length === 0) return undefined;
+    return mobs.reduce((a, b) => {
+      const da = hexDistance(a, run.map.spawn);
+      const db = hexDistance(b, run.map.spawn);
+      return db > da || (db === da && b.id < a.id) ? b : a;
+    }).id;
+  }
+
   /** ResolveEvent kind=battle: создать бой против детерминированных врагов. */
   private async startBattle(
     state: WorldState,
     eventId: string,
+    opts: { dungeon?: boolean } = {},
   ): Promise<CommandResult> {
     const combatId = randomUUID();
-    const seed = `battle:${state.worldId}:${eventId}`;
+    const dungeon = opts.dungeon === true && state.dungeonRun !== null;
+    const boss = dungeon && this.dungeonBossId(state) === eventId;
+    const seed = dungeon
+      ? `dungeon-battle:${state.dungeonRun!.runId}:${eventId}`
+      : `battle:${state.worldId}:${eventId}`;
     const h = hashSeed(seed);
     const count = 1 + (h % 2);
     const names = this.theme().enemyNames;
@@ -283,7 +367,8 @@ export class CommandHandler {
     const enemies = Array.from({ length: count }, (_, i) => ({
       // Беззнаковый сдвиг: h >> n может уйти в минус и дать индекс -1.
       name: `${names[(h >>> (i * 4)) % names.length]!} ${i + 1}`,
-      tier: (1 + (rng.int(0, 2))) as 1 | 2 | 3,
+      // Мини-босс данжа: тир выше на 1 (кламп в 3).
+      tier: (boss ? Math.min(3, 2 + rng.int(0, 1)) : 1 + rng.int(0, 2)) as 1 | 2 | 3,
     }));
 
     const combat = createCombat(seed, {
@@ -302,6 +387,8 @@ export class CommandHandler {
       playerId: state.playerId,
       eventId,
       combat,
+      // Лут данжа сильнее мирового (issue 6): ×2, мини-босс ×3.
+      rewardsMultiplier: dungeon ? (boss ? 3 : 2) : 1,
     };
     this.store.createCombatEntry(entry);
     // Инициатива могла отдать первый ход врагу (tie-break по id) —
@@ -391,7 +478,9 @@ export class CommandHandler {
     let perkOffered: DomainEvent | undefined;
     if (result.outcome === "victory") {
       const h = hashSeed(`rewards:${entry.combatId}`);
-      rewards = { gold: 10 + (h % 30), experience: 8 + (h % 20) };
+      // Награды данжа выше мировых (issue 6).
+      const mult = entry.rewardsMultiplier ?? 1;
+      rewards = { gold: (10 + (h % 30)) * mult, experience: (8 + (h % 20)) * mult };
       state.gold += rewards.gold;
       const levelBefore = levelForExperience(state.experience);
       state.experience += rewards.experience;
@@ -414,8 +503,16 @@ export class CommandHandler {
         };
       }
       if (entry.eventId) {
-        state.pendingEvents.delete(entry.eventId);
-        state.resolvedEvents.add(entry.eventId);
+        // Победа над мобом данжа снимает его с карты данжа (issue 6).
+        if (
+          state.dungeonRun &&
+          state.dungeonRun.map.events.some((e) => e.id === entry.eventId)
+        ) {
+          state.dungeonRun.resolvedEvents.add(entry.eventId);
+        } else {
+          state.pendingEvents.delete(entry.eventId);
+          state.resolvedEvents.add(entry.eventId);
+        }
       }
       await this.store.persistSnapshot(state);
     }

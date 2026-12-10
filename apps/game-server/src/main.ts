@@ -12,6 +12,11 @@ import { CommandHandler } from "./commands.js";
 import { WorldStore, buildWorldView } from "./store.js";
 import { AuthError, verifyJwt, type VerifyOptions } from "./auth/jwt.js";
 import { createJwksClient, type FetchLike } from "./auth/jwks.js";
+import {
+  MemoryPersistence,
+  createPersistence,
+  type Persistence,
+} from "./persistence/index.js";
 
 const PORT = Number(process.env.PORT ?? 7101);
 
@@ -28,7 +33,12 @@ export interface GameServerOptions {
   auth?: AuthConfig;
   /** Инжектируется в тестах; по умолчанию — глобальный fetch. */
   jwksFetch?: FetchLike;
+  /** Инжектируется в тестах; по умолчанию — MemoryPersistence. */
+  persistence?: Persistence;
 }
+
+/** playerId для анонимного режима (auth не сконфигурирован). */
+export const ANON_PLAYER_ID = "00000000-0000-0000-0000-000000000000";
 
 export interface AuthContext {
   playerId: string;
@@ -42,7 +52,7 @@ function bearerToken(req: IncomingMessage): string | null {
 }
 
 export function createGameServer(options: GameServerOptions = {}) {
-  const store = new WorldStore();
+  const store = new WorldStore(options.persistence ?? new MemoryPersistence());
   const handler = new CommandHandler(store);
 
   const getJwks = createJwksClient(
@@ -53,7 +63,7 @@ export function createGameServer(options: GameServerOptions = {}) {
   /** Верификация токена по конфигу. Бросает AuthError. */
   async function authenticate(req: IncomingMessage): Promise<AuthContext> {
     const auth = options.auth;
-    if (!auth) throw new AuthError("jwks_fetch_failed"); // auth не настроен — 503 выше
+    if (!auth) throw new AuthError("malformed"); // auth не настроен
     const token = bearerToken(req);
     if (!token) throw new AuthError("malformed");
 
@@ -103,6 +113,20 @@ export function createGameServer(options: GameServerOptions = {}) {
     }
 
     if (req.method === "POST" && path === "/v1/commands") {
+      // Issue 10: playerId только из верифицированного JWT.
+      let playerId: string;
+      if (options.auth) {
+        try {
+          playerId = (await authenticate(req)).playerId;
+        } catch {
+          res.statusCode = 401;
+          res.end(JSON.stringify({ code: "unauthorized", message: "невалидный или отсутствующий токен" }));
+          return;
+        }
+      } else {
+        playerId = ANON_PLAYER_ID;
+      }
+
       const body = await readBody(req);
       let payload: unknown;
       try {
@@ -118,20 +142,39 @@ export function createGameServer(options: GameServerOptions = {}) {
         res.end(JSON.stringify({ error: "команда не прошла схему", issues: parsed.error.issues }));
         return;
       }
-      const result = handler.execute(parsed.data);
+      const result = await handler.execute(parsed.data, playerId);
       if (!result.ok) {
         res.statusCode = 422;
         res.end(JSON.stringify(result.rejection));
         return;
       }
-      res.end(JSON.stringify({ ok: true, events: result.events }));
+      res.end(
+        JSON.stringify({
+          ok: true,
+          events: result.events,
+          ...(result.deduplicated ? { deduplicated: true } : {}),
+        }),
+      );
       return;
     }
 
     const viewMatch = path.match(/^\/v1\/worlds\/([0-9a-f-]+)\/view$/);
     if (req.method === "GET" && viewMatch) {
-      const state = store.get(viewMatch[1]!);
-      if (!state) {
+      let playerId: string;
+      if (options.auth) {
+        try {
+          playerId = (await authenticate(req)).playerId;
+        } catch {
+          res.statusCode = 401;
+          res.end(JSON.stringify({ code: "unauthorized", message: "невалидный или отсутствующий токен" }));
+          return;
+        }
+      } else {
+        playerId = ANON_PLAYER_ID;
+      }
+      const state = await store.get(viewMatch[1]!);
+      // Issue 10: владение миром; чужой мир неотличен от несуществующего.
+      if (!state || state.playerId !== playerId) {
         res.statusCode = 404;
         res.end(JSON.stringify({ error: "мир не найден" }));
         return;
@@ -144,19 +187,38 @@ export function createGameServer(options: GameServerOptions = {}) {
     res.end(JSON.stringify({ error: "не найдено" }));
   });
 
-  // WebSocket push: все доменные события всем подписчикам (спайк-уровень;
-  // фильтрация по миру/игроку — Sprint 1).
+  // WebSocket push (issue 13): подписка привязана к миру и владельцу.
+  // Подключение: ws://…/v1/events?worldId=<uuid>[&token=<jwt>]
   const wss = new WebSocketServer({ server, path: "/v1/events" });
-  const sockets = new Set<WebSocket>();
-  wss.on("connection", (ws) => {
-    sockets.add(ws);
-    ws.on("close", () => sockets.delete(ws));
-  });
-  store.subscribe((event) => {
-    const data = JSON.stringify(event);
-    for (const ws of sockets) {
-      if (ws.readyState === ws.OPEN) ws.send(data);
-    }
+  wss.on("connection", (ws, req) => {
+    void (async () => {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      const worldId = url.searchParams.get("worldId");
+      if (!worldId) {
+        ws.close(4400, "worldId обязателен");
+        return;
+      }
+      let playerId = ANON_PLAYER_ID;
+      if (options.auth) {
+        const token = url.searchParams.get("token");
+        try {
+          const fakeReq = { headers: { authorization: token ? `Bearer ${token}` : undefined } } as IncomingMessage;
+          playerId = (await authenticate(fakeReq)).playerId;
+        } catch {
+          ws.close(4401, "невалидный токен");
+          return;
+        }
+      }
+      const state = await store.get(worldId);
+      if (!state || state.playerId !== playerId) {
+        ws.close(4403, "мир не найден или чужой");
+        return;
+      }
+      const unsubscribe = store.subscribe(worldId, (event) => {
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(event));
+      });
+      ws.on("close", unsubscribe);
+    })();
   });
 
   return server;
@@ -176,10 +238,13 @@ const invokedDirectly =
   process.argv[1] !== undefined &&
   fileURLToPath(import.meta.url) === resolve(process.argv[1]);
 if (invokedDirectly) {
-  const auth = authFromEnv(process.env);
-  createGameServer(auth ? { auth } : {}).listen(PORT, () => {
-    console.log(`[game-server] слушает :${PORT}${auth ? ` (auth: ${auth.mode})` : " (без auth)"}`);
-  });
+  void (async () => {
+    const auth = authFromEnv(process.env);
+    const persistence = await createPersistence(process.env);
+    createGameServer({ ...(auth ? { auth } : {}), persistence }).listen(PORT, () => {
+      console.log(`[game-server] слушает :${PORT}${auth ? ` (auth: ${auth.mode})` : " (без auth, anon-режим)"}`);
+    });
+  })();
 }
 
 /** Конфиг auth из env: RS256 через Supabase URL или HS256 через JWT secret. */

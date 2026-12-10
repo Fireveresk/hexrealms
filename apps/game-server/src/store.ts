@@ -1,7 +1,9 @@
 /**
- * Хранилище миров: журнал событий + производные снапшоты.
- * Карта не хранится — детерминированно регенерируется из seed.
- * Спайк держит всё в памяти; PostgreSQL — Sprint 1 (issue 11).
+ * Хранилище миров (issues 11–13): кэш живых состояний поверх слоя
+ * персистентности. Журнал событий + снапшоты; карта регенерируется из seed.
+ * - createWorld(playerId, …) — мир принадлежит игроку (issue 10).
+ * - Ленивое восстановление: первое обращение к миру подгружает снапшот
+ *   и доматывает события журнала (критерий MVP «resume»).
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -17,6 +19,7 @@ import type {
   WorldSize,
   WorldView,
 } from "@hexrealms/game-contracts";
+import { MemoryPersistence, type Persistence, type WorldSnapshot } from "./persistence/index.js";
 
 /** Радиус обзора: гексы вокруг игрока со статусом visible. */
 export const VISIBLE_RADIUS = 2;
@@ -28,13 +31,9 @@ export interface WorldState {
   size: WorldSize;
   map: WorldMap;
   playerPosition: { q: number; r: number };
-  /** Неразрешённые события: id → kind. */
-  pendingEvents: Map<string, string>;
-  /** Разрешённые события. */
+  pendingEvents: Map<string, WorldEventKind>;
   resolvedEvents: Set<string>;
-  /** Туман войны: explored (visible вычисляется из позиции). */
   explored: Set<string>;
-  /** Активный забег данжа, если есть. */
   activeDungeonRunId: string | null;
   gold: number;
   experience: number;
@@ -42,29 +41,84 @@ export interface WorldState {
 
 export type Listener = (event: DomainEvent) => void;
 
+interface Subscription {
+  worldId: string | null; // null = все миры (совместимость со спайком)
+  fn: Listener;
+}
+
 export class WorldStore {
-  private worlds = new Map<string, WorldState>();
-  private events = new Map<string, DomainEvent[]>();
-  private listeners = new Set<Listener>();
+  private states = new Map<string, WorldState>();
+  private logs = new Map<string, DomainEvent[]>();
+  private subscriptions: Subscription[] = [];
 
-  subscribe(listener: Listener): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+  constructor(private persistence: Persistence = new MemoryPersistence()) {}
+
+  /** Подписка на события мира (или всех миров при worldId = null). */
+  subscribe(worldId: string | null, listener: Listener): () => void {
+    const sub: Subscription = { worldId, fn: listener };
+    this.subscriptions.push(sub);
+    return () => {
+      this.subscriptions = this.subscriptions.filter((s) => s !== sub);
+    };
   }
 
-  private emit(event: DomainEvent): void {
-    const worldId =
-      event.type === "CombatActionResolved" ? null : event.worldId;
-    if (worldId === null) return; // боевые события — фаза 2 (issue 16)
-    this.events.get(worldId)!.push(event);
-    for (const l of this.listeners) l(event);
+  private async emit(worldId: string, event: DomainEvent): Promise<void> {
+    const log = this.logs.get(worldId)!;
+    log.push(event);
+    await this.persistence.appendEvents(worldId, [
+      { seq: log.length - 1, event },
+    ]);
+    for (const s of this.subscriptions) {
+      if (s.worldId === null || s.worldId === worldId) s.fn(event);
+    }
   }
 
-  createWorld(seed: string, size: WorldSize): WorldState {
+  /** Живой мир из кэша или восстановленный из персистентности. */
+  async get(worldId: string): Promise<WorldState | undefined> {
+    const cached = this.states.get(worldId);
+    if (cached) return cached;
+    return this.restore(worldId);
+  }
+
+  private async restore(worldId: string): Promise<WorldState | undefined> {
+    const snap = await this.persistence.getSnapshot(worldId);
+    if (!snap) return undefined;
+    const log = await this.persistence.getEventLog(worldId);
+    const map = generateWorld(snap.seed, { size: snap.size });
+    const state: WorldState = {
+      worldId: snap.worldId,
+      playerId: snap.playerId,
+      seed: snap.seed,
+      size: snap.size,
+      map,
+      playerPosition: snap.playerPosition,
+      pendingEvents: new Map(
+        map.events
+          .filter((e) => !snap.resolvedEvents.includes(e.id))
+          .map((e) => [e.id, e.kind]),
+      ),
+      resolvedEvents: new Set(snap.resolvedEvents),
+      explored: new Set(snap.explored),
+      activeDungeonRunId: snap.activeDungeonRunId,
+      gold: snap.gold,
+      experience: snap.experience,
+    };
+    // Доматываем события, произошедшие после снапшота.
+    for (const event of log.slice(snap.eventCount)) {
+      applyEvent(state, event);
+    }
+    this.logs.set(worldId, [...log]);
+    this.states.set(worldId, state);
+    return state;
+  }
+
+  async createWorld(
+    playerId: string,
+    seed: string,
+    size: WorldSize,
+  ): Promise<WorldState> {
     const worldId = randomUUID();
-    const playerId = randomUUID();
     const map = generateWorld(seed, { size });
-
     const state: WorldState = {
       worldId,
       playerId,
@@ -79,10 +133,10 @@ export class WorldStore {
       gold: 0,
       experience: 0,
     };
-    this.events.set(worldId, []);
-    this.worlds.set(worldId, state);
+    this.logs.set(worldId, []);
+    this.states.set(worldId, state);
     this.exploreAround(state);
-    this.emit({
+    await this.emit(worldId, {
       type: "WorldCreated",
       worldId,
       playerId,
@@ -91,6 +145,7 @@ export class WorldStore {
       worldGenVersion: WORLD_GEN_VERSION,
       occurredAt: new Date().toISOString(),
     });
+    await this.saveSnapshot(state);
     return state;
   }
 
@@ -100,29 +155,132 @@ export class WorldStore {
     }
   }
 
-  get(worldId: string): WorldState | undefined {
-    return this.worlds.get(worldId);
-  }
-
-  findByDungeonRun(dungeonRunId: string): WorldState | undefined {
-    for (const state of this.worlds.values()) {
-      if (state.activeDungeonRunId === dungeonRunId) return state;
-    }
-    return undefined;
-  }
-
   getEvents(worldId: string): readonly DomainEvent[] {
-    return this.events.get(worldId) ?? [];
+    return this.logs.get(worldId) ?? [];
+  }
+
+  findByDungeonRun(dungeonRunId: string): Promise<WorldState | undefined> {
+    // Забеги данжей живут в кэше (короткие сессии); восстановленные миры
+    // без активного забега не сканируем.
+    for (const state of this.states.values()) {
+      if (state.activeDungeonRunId === dungeonRunId) {
+        return Promise.resolve(state);
+      }
+    }
+    return Promise.resolve(undefined);
+  }
+
+  // --- Идемпотентность команд (issue 12): делегирование в персистентность ---
+  getCommandResult(
+    scopeKey: string,
+    commandId: string,
+  ): ReturnType<Persistence["getCommandResult"]> {
+    return this.persistence.getCommandResult(scopeKey, commandId);
+  }
+
+  recordCommandResult(
+    scopeKey: string,
+    commandId: string,
+    events: DomainEvent[],
+  ): Promise<void> {
+    return Promise.resolve(
+      this.persistence.recordCommandResult(scopeKey, commandId, events),
+    ).then(() => undefined);
+  }
+
+  private snapshotOf(state: WorldState): WorldSnapshot {
+    return {
+      worldId: state.worldId,
+      playerId: state.playerId,
+      seed: state.seed,
+      size: state.size,
+      playerPosition: state.playerPosition,
+      explored: [...state.explored],
+      resolvedEvents: [...state.resolvedEvents],
+      activeDungeonRunId: state.activeDungeonRunId,
+      gold: state.gold,
+      experience: state.experience,
+      eventCount: this.logs.get(state.worldId)?.length ?? 0,
+    };
+  }
+
+  private async saveSnapshot(state: WorldState): Promise<void> {
+    await this.persistence.saveSnapshot(this.snapshotOf(state));
+  }
+
+  /** Переместить игрока (валидация — в commands.ts). */
+  async movePlayer(state: WorldState, q: number, r: number): Promise<void> {
+    state.playerPosition = { q, r };
+    this.exploreAround(state);
+    await this.emit(state.worldId, {
+      type: "HexEntered",
+      worldId: state.worldId,
+      playerId: state.playerId,
+      q,
+      r,
+      occurredAt: new Date().toISOString(),
+    });
+    await this.saveSnapshot(state);
+  }
+
+  async resolveEvent(state: WorldState, eventId: string): Promise<void> {
+    const kind = state.pendingEvents.get(eventId)!;
+    state.pendingEvents.delete(eventId);
+    state.resolvedEvents.add(eventId);
+    // Детерминированные награды: из id события.
+    const h = hashString(eventId);
+    const gold = 5 + (h % 20);
+    const experience = 3 + (h % 12);
+    state.gold += gold;
+    state.experience += experience;
+    await this.emit(state.worldId, {
+      type: "EventResolved",
+      worldId: state.worldId,
+      playerId: state.playerId,
+      eventId,
+      outcome: {
+        summary: `Событие "${kind}" разрешено`,
+        rewards: { gold, experience },
+      },
+      occurredAt: new Date().toISOString(),
+    });
+    await this.saveSnapshot(state);
+  }
+
+  async enterDungeon(state: WorldState, eventId: string): Promise<string> {
+    const dungeonRunId = randomUUID();
+    state.activeDungeonRunId = dungeonRunId;
+    await this.emit(state.worldId, {
+      type: "DungeonEntered",
+      worldId: state.worldId,
+      playerId: state.playerId,
+      eventId,
+      dungeonRunId,
+      occurredAt: new Date().toISOString(),
+    });
+    await this.saveSnapshot(state);
+    return dungeonRunId;
+  }
+
+  async exitDungeon(state: WorldState): Promise<void> {
+    const dungeonRunId = state.activeDungeonRunId;
+    if (!dungeonRunId) return;
+    state.activeDungeonRunId = null;
+    await this.emit(state.worldId, {
+      type: "DungeonExited",
+      worldId: state.worldId,
+      playerId: state.playerId,
+      dungeonRunId,
+      occurredAt: new Date().toISOString(),
+    });
+    await this.saveSnapshot(state);
   }
 
   /**
-   * Replay: восстановление состояния из журнала событий.
-   * Карта регенерируется из seed (детерминизм домена), позиция,
-   * разведка и награды накатываются событиями. Без побочных эффектов:
-   * стор не мутируется. Проверяется в тестах.
+   * Replay: восстановление состояния строго из журнала (без снапшота).
+   * Используется в тестах паритета event sourcing.
    */
-  replay(worldId: string): WorldState {
-    const log = this.getEvents(worldId);
+  replay(worldId: string, log: readonly DomainEvent[]): WorldState {
     const created = log.find((e) => e.type === "WorldCreated");
     if (!created || created.type !== "WorldCreated") {
       throw new Error(`WorldCreated не найден для ${worldId}`);
@@ -144,84 +302,17 @@ export class WorldStore {
     };
     for (const event of log) {
       if (event.type === "WorldCreated") {
-        // Стартовая разведка вокруг спавна (как в createWorld).
-        for (const h of hexesWithin(state.playerPosition, VISIBLE_RADIUS)) {
-          state.explored.add(hexKey(h));
-        }
+        this.exploreAround(state);
         continue;
       }
       applyEvent(state, event);
     }
     return state;
   }
-
-  /** Переместить игрока (валидация — в commands.ts). */
-  movePlayer(state: WorldState, q: number, r: number): void {
-    state.playerPosition = { q, r };
-    this.exploreAround(state);
-    this.emit({
-      type: "HexEntered",
-      worldId: state.worldId,
-      playerId: state.playerId,
-      q,
-      r,
-      occurredAt: new Date().toISOString(),
-    });
-  }
-
-  resolveEvent(state: WorldState, eventId: string): void {
-    const kind = state.pendingEvents.get(eventId)!;
-    state.pendingEvents.delete(eventId);
-    state.resolvedEvents.add(eventId);
-    // Детерминированные награды: из id события.
-    const h = hashString(eventId);
-    const gold = 5 + (h % 20);
-    const experience = 3 + (h % 12);
-    state.gold += gold;
-    state.experience += experience;
-    this.emit({
-      type: "EventResolved",
-      worldId: state.worldId,
-      playerId: state.playerId,
-      eventId,
-      outcome: { summary: `Событие "${kind}" разрешено`, rewards: { gold, experience } },
-      occurredAt: new Date().toISOString(),
-    });
-  }
-
-  enterDungeon(state: WorldState, eventId: string): string {
-    const dungeonRunId = randomUUID();
-    state.activeDungeonRunId = dungeonRunId;
-    this.emit({
-      type: "DungeonEntered",
-      worldId: state.worldId,
-      playerId: state.playerId,
-      eventId,
-      dungeonRunId,
-      occurredAt: new Date().toISOString(),
-    });
-    return dungeonRunId;
-  }
-
-  exitDungeon(state: WorldState): void {
-    const dungeonRunId = state.activeDungeonRunId;
-    if (!dungeonRunId) return;
-    state.activeDungeonRunId = null;
-    this.emit({
-      type: "DungeonExited",
-      worldId: state.worldId,
-      playerId: state.playerId,
-      dungeonRunId,
-      occurredAt: new Date().toISOString(),
-    });
-  }
 }
 
 function applyEvent(state: WorldState, event: DomainEvent): void {
   switch (event.type) {
-    case "WorldCreated":
-      state.explored.clear();
-      break;
     case "HexEntered":
       state.playerPosition = { q: event.q, r: event.r };
       for (const h of hexesWithin(state.playerPosition, VISIBLE_RADIUS)) {

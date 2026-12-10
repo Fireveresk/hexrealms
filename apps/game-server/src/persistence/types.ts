@@ -1,0 +1,50 @@
+/**
+ * Слой персистентности (issue 11): журнал событий + снапшоты + результаты
+ * команд (идемпотентность). Два бэкенда: in-memory (по умолчанию, dev/тесты)
+ * и PostgreSQL через Drizzle (DATABASE_URL).
+ */
+import type { DomainEvent, WorldSize } from "@hexrealms/game-contracts";
+
+export interface SequencedEvent {
+  seq: number;
+  event: DomainEvent;
+}
+
+/** Снапшот состояния мира. pendingEvents не хранятся — выводятся из карты. */
+export interface WorldSnapshot {
+  worldId: string;
+  playerId: string;
+  seed: string;
+  size: WorldSize;
+  playerPosition: { q: number; r: number };
+  explored: string[];
+  resolvedEvents: string[];
+  activeDungeonRunId: string | null;
+  gold: number;
+  experience: number;
+  /** Сколько событий журнала уже учтено в снапшоте. */
+  eventCount: number;
+}
+
+export interface Persistence {
+  appendEvents(worldId: string, events: SequencedEvent[]): void | Promise<void>;
+  getEventLog(worldId: string): DomainEvent[] | Promise<DomainEvent[]>;
+  saveSnapshot(snapshot: WorldSnapshot): void | Promise<void>;
+  getSnapshot(
+    worldId: string,
+  ): WorldSnapshot | undefined | Promise<WorldSnapshot | undefined>;
+  recordCommandResult(
+    scopeKey: string,
+    commandId: string,
+    events: DomainEvent[],
+  ): void | Promise<void>;
+  getCommandResult(
+    scopeKey: string,
+    commandId: string,
+  ): DomainEvent[] | undefined | Promise<DomainEvent[] | undefined>;
+}
+
+/** Для CreateWorld мир ещё не существует — скоуп владельца. */
+export function worldScopeKey(playerId: string): string {
+  return `player:${playerId}`;
+}

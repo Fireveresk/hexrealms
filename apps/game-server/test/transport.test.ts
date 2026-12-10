@@ -12,6 +12,7 @@ import type { DomainEvent, WorldView } from "@hexrealms/game-contracts";
 import { createGameServer } from "../src/main.js";
 import { CommandHandler } from "../src/commands.js";
 import { WorldStore, VISIBLE_RADIUS, buildWorldView } from "../src/store.js";
+import { MemoryPersistence } from "../src/persistence/index.js";
 
 let server: ReturnType<typeof createGameServer>;
 let base: string;
@@ -91,28 +92,58 @@ describe("REST транспорт", () => {
     expect(view2.playerPosition).toEqual({ q: 1, r: 0 });
   });
 
-  it("WS-подписка получает доменные события", async () => {
-    const ws = new WebSocket(`ws://localhost:${(server.address() as AddressInfo).port}/v1/events`);
+  it("WS-подписка получает события ТОЛЬКО своего мира (issue 13)", async () => {
+    // Первый мир — подписываемся на него; второй — контроль чужих событий.
+    const mk = async (seed: string) => {
+      const res = await fetch(`${base}/v1/commands`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ type: "CreateWorld", seed, size: "small" }),
+      });
+      const { events } = (await res.json()) as { events: DomainEvent[] };
+      return (events.find((e) => e.type === "WorldCreated") as Extract<DomainEvent, { type: "WorldCreated" }>).worldId;
+    };
+    const worldA = await mk("ws-test-a");
+    const worldB = await mk("ws-test-b");
+
+    const ws = new WebSocket(
+      `ws://localhost:${(server.address() as AddressInfo).port}/v1/events?worldId=${worldA}`,
+    );
     const received: DomainEvent[] = [];
     ws.onmessage = (m) => received.push(JSON.parse(String(m.data)) as DomainEvent);
     await new Promise((resolve) => (ws.onopen = resolve));
 
+    // Событие в мире A (доступно) и в мире B (не должно прийти).
     await fetch(`${base}/v1/commands`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ type: "CreateWorld", seed: "ws-test", size: "small" }),
+      body: JSON.stringify({ type: "MoveTo", worldId: worldA, to: { q: 1, r: 0 } }),
+    });
+    await fetch(`${base}/v1/commands`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "MoveTo", worldId: worldB, to: { q: 1, r: 0 } }),
     });
 
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(received.some((e) => e.type === "WorldCreated")).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(received.some((e) => e.type === "HexEntered")).toBe(true);
+    expect(received.every((e) => e.worldId === worldA)).toBe(true);
     ws.close();
+  });
+
+  it("WS без worldId → закрытие 4400", async () => {
+    const ws = new WebSocket(`ws://localhost:${(server.address() as AddressInfo).port}/v1/events`);
+    const code = await new Promise<number>((resolve) => {
+      ws.onclose = (e) => resolve(e.code);
+    });
+    expect(code).toBe(4400);
   });
 });
 
 describe("fog of war: сервер не отдаёт скрытое", () => {
-  it("view содержит только explored/visible; события — только в visible", () => {
+  it("view содержит только explored/visible; события — только в visible", async () => {
     const store = new WorldStore();
-    const state = store.createWorld("fog-test", "small");
+    const state = await store.createWorld("anon", "fog-test", "small");
     const view = buildWorldView(state);
 
     // Ни одного unknown и ничего за пределами explored.
@@ -130,11 +161,10 @@ describe("fog of war: сервер не отдаёт скрытое", () => {
 
     // После хода explored растёт, но всё ещё меньше карты.
     const handler = new CommandHandler(store);
-    handler.execute({
-      type: "MoveTo",
-      worldId: state.worldId,
-      to: { q: 1, r: 0 },
-    });
+    await handler.execute(
+      { type: "MoveTo", worldId: state.worldId, to: { q: 1, r: 0 } },
+      "anon",
+    );
     const view2 = buildWorldView(state);
     expect(view2.hexes.length).toBeGreaterThan(view.hexes.length);
     expect(view2.hexes.length).toBe(state.explored.size);
@@ -142,18 +172,18 @@ describe("fog of war: сервер не отдаёт скрытое", () => {
 });
 
 describe("event sourcing: replay", () => {
-  it("состояние из журнала == живое состояние", () => {
+  it("состояние из журнала == живое состояние", async () => {
     const store = new WorldStore();
-    const state = store.createWorld("replay-test", "small");
+    const state = await store.createWorld("anon", "replay-test", "small");
     const handler = new CommandHandler(store);
 
-    handler.execute({ type: "MoveTo", worldId: state.worldId, to: { q: 1, r: 0 } });
-    handler.execute({ type: "MoveTo", worldId: state.worldId, to: { q: 2, r: 0 } });
+    await handler.execute({ type: "MoveTo", worldId: state.worldId, to: { q: 1, r: 0 } }, "anon");
+    await handler.execute({ type: "MoveTo", worldId: state.worldId, to: { q: 2, r: 0 } }, "anon");
 
     const eventId = [...state.pendingEvents.keys()][0]!;
-    handler.execute({ type: "ResolveEvent", worldId: state.worldId, eventId });
+    await handler.execute({ type: "ResolveEvent", worldId: state.worldId, eventId }, "anon");
 
-    const replayed = store.replay(state.worldId);
+    const replayed = store.replay(state.worldId, store.getEvents(state.worldId));
     expect(replayed.playerPosition).toEqual(state.playerPosition);
     expect(replayed.gold).toBe(state.gold);
     expect(replayed.experience).toBe(state.experience);
@@ -161,16 +191,108 @@ describe("event sourcing: replay", () => {
     expect(replayed.explored.size).toBe(state.explored.size);
   });
 
-  it("ResolveEvent дважды → 422 event_not_found", () => {
+  it("ResolveEvent дважды → 422 event_not_found", async () => {
     const store = new WorldStore();
-    const state = store.createWorld("double-resolve", "small");
+    const state = await store.createWorld("anon", "double-resolve", "small");
     const handler = new CommandHandler(store);
     const eventId = [...state.pendingEvents.keys()][0]!;
 
-    const first = handler.execute({ type: "ResolveEvent", worldId: state.worldId, eventId });
+    const first = await handler.execute({ type: "ResolveEvent", worldId: state.worldId, eventId }, "anon");
     expect(first.ok).toBe(true);
-    const second = handler.execute({ type: "ResolveEvent", worldId: state.worldId, eventId });
+    const second = await handler.execute({ type: "ResolveEvent", worldId: state.worldId, eventId }, "anon");
     expect(second.ok).toBe(false);
     if (!second.ok) expect(second.rejection.code).toBe("event_not_found");
+  });
+});
+
+describe("идемпотентность команд (issue 12)", () => {
+  it("повтор команды с тем же commandId не исполняется повторно", async () => {
+    const store = new WorldStore();
+    const state = await store.createWorld("p1", "idem-test", "small");
+    const handler = new CommandHandler(store);
+    const commandId = "11111111-2222-4333-8444-555555555555";
+
+    const cmd = {
+      type: "MoveTo",
+      worldId: state.worldId,
+      to: { q: 1, r: 0 },
+      commandId,
+    } as const;
+
+    const r1 = await handler.execute(cmd, "p1");
+    const r2 = await handler.execute(cmd, "p1");
+    expect(r1.ok).toBe(true);
+    expect(r2.ok).toBe(true);
+    if (r1.ok && r2.ok) {
+      expect(r2.deduplicated).toBe(true);
+      expect(r2.events).toEqual(r1.events);
+    }
+    // HexEntered в журнале ровно одно: исполнения было одно.
+    const hexes = store
+      .getEvents(state.worldId)
+      .filter((e) => e.type === "HexEntered");
+    expect(hexes).toHaveLength(1);
+    // Позиция — одна попытка движения (не две).
+    expect(state.playerPosition).toEqual({ q: 1, r: 0 });
+  });
+
+  it("команды без commandId исполняются как раньше", async () => {
+    const store = new WorldStore();
+    const state = await store.createWorld("p1", "idem-none", "small");
+    const handler = new CommandHandler(store);
+    await handler.execute({ type: "MoveTo", worldId: state.worldId, to: { q: 1, r: 0 } }, "p1");
+    await handler.execute({ type: "MoveTo", worldId: state.worldId, to: { q: 2, r: 0 } }, "p1");
+    const hexes = store
+      .getEvents(state.worldId)
+      .filter((e) => e.type === "HexEntered");
+    expect(hexes).toHaveLength(2);
+  });
+});
+
+describe("владение миром и resume (issues 10–11)", () => {
+  it("чужой playerId не управляет миром и не видит его", async () => {
+    const store = new WorldStore();
+    const state = await store.createWorld("owner", "own-test", "small");
+    const handler = new CommandHandler(store);
+
+    const foreign = await handler.execute(
+      { type: "MoveTo", worldId: state.worldId, to: { q: 1, r: 0 } },
+      "intruder",
+    );
+    expect(foreign.ok).toBe(false);
+    if (!foreign.ok) expect(foreign.rejection.code).toBe("invalid_command");
+    expect(state.playerPosition).toEqual({ q: 0, r: 0 });
+  });
+
+  it("resume: новый серверный процесс на той же персистентности восстанавливает мир", async () => {
+    const persistence = new MemoryPersistence();
+
+    // «Процесс 1»: создаём мир и делаем ход.
+    const server1 = createGameServer({ persistence });
+    await new Promise<void>((resolve) => server1.listen(0, resolve));
+    const port1 = (server1.address() as AddressInfo).port;
+    const createRes = await fetch(`http://localhost:${port1}/v1/commands`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "CreateWorld", seed: "resume-test", size: "small" }),
+    });
+    const { events } = (await createRes.json()) as { events: DomainEvent[] };
+    const worldId = (events.find((e) => e.type === "WorldCreated") as Extract<DomainEvent, { type: "WorldCreated" }>).worldId;
+    await fetch(`http://localhost:${port1}/v1/commands`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "MoveTo", worldId, to: { q: 1, r: 0 } }),
+    });
+    await new Promise((resolve) => server1.close(resolve));
+
+    // «Процесс 2»: пустой кэш, тот же persistence — мир восстанавливается.
+    const server2 = createGameServer({ persistence });
+    await new Promise<void>((resolve) => server2.listen(0, resolve));
+    const port2 = (server2.address() as AddressInfo).port;
+    const viewRes = await fetch(`http://localhost:${port2}/v1/worlds/${worldId}/view`);
+    expect(viewRes.status).toBe(200);
+    const view = (await viewRes.json()) as WorldView;
+    expect(view.playerPosition).toEqual({ q: 1, r: 0 });
+    await new Promise((resolve) => server2.close(resolve));
   });
 });

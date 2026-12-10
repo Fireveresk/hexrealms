@@ -61,6 +61,7 @@ export type WorldEventKind = z.infer<typeof WorldEventKindSchema>;
 export const CreateWorldCommandSchema = z
   .object({
     type: z.literal("CreateWorld"),
+    commandId: z.string().uuid().optional(),
     seed: z.string().min(1).max(128),
     size: WorldSizeSchema,
   })
@@ -70,6 +71,7 @@ export type CreateWorldCommand = z.infer<typeof CreateWorldCommandSchema>;
 export const MoveToCommandSchema = z
   .object({
     type: z.literal("MoveTo"),
+    commandId: z.string().uuid().optional(),
     worldId: z.string().uuid(),
     to: AxialCoordSchema,
   })
@@ -79,6 +81,7 @@ export type MoveToCommand = z.infer<typeof MoveToCommandSchema>;
 export const ResolveEventCommandSchema = z
   .object({
     type: z.literal("ResolveEvent"),
+    commandId: z.string().uuid().optional(),
     worldId: z.string().uuid(),
     eventId: z.string().min(1),
   })
@@ -88,6 +91,7 @@ export type ResolveEventCommand = z.infer<typeof ResolveEventCommandSchema>;
 export const EnterDungeonCommandSchema = z
   .object({
     type: z.literal("EnterDungeon"),
+    commandId: z.string().uuid().optional(),
     worldId: z.string().uuid(),
     eventId: z.string().min(1),
   })
@@ -97,6 +101,7 @@ export type EnterDungeonCommand = z.infer<typeof EnterDungeonCommandSchema>;
 export const ExitDungeonCommandSchema = z
   .object({
     type: z.literal("ExitDungeon"),
+    commandId: z.string().uuid().optional(),
     dungeonRunId: z.string().uuid(),
   })
   .strict();
@@ -105,6 +110,7 @@ export type ExitDungeonCommand = z.infer<typeof ExitDungeonCommandSchema>;
 export const SubmitCombatActionCommandSchema = z
   .object({
     type: z.literal("SubmitCombatAction"),
+    commandId: z.string().uuid().optional(),
     combatId: z.string().uuid(),
     action: z.object({
       kind: z.enum(["attack", "ability", "retreat"]),

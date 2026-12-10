@@ -29,7 +29,7 @@ jobs:
       - name: Build all packages
         run: pnpm -r build
 
-      - name: Bundle budget (issue 21: ≤ 2.5 MB initial JS)
+      - name: "Bundle budget (issue 21: ≤ 2.5 MB initial JS)"
         run: pnpm --filter @hexrealms/web check:bundle
 
       - name: Unit tests
@@ -71,7 +71,7 @@ jobs:
       - name: Build server (и его workspace-зависимости)
         run: pnpm --filter @hexrealms/game-server... build
 
-      - name: PG smoke (хвост Sprint 2: миграции, own-auth, resume после рестарта)
+      - name: "PG smoke (хвост Sprint 2: миграции, own-auth, resume после рестарта)"
         run: pnpm --filter @hexrealms/game-server smoke:pg
         env:
           SMOKE_DATABASE_URL: postgres://hexrealms:hexrealms@localhost:5432/hexrealms

@@ -33,6 +33,9 @@ importers:
         specifier: ^8.18.0
         version: 8.23.2
     devDependencies:
+      '@embedded-postgres/windows-x64':
+        specifier: 19.0.0-beta.20
+        version: 19.0.0-beta.20
       '@types/node':
         specifier: ^22.10.5
         version: 22.20.8
@@ -1646,8 +1649,7 @@ snapshots:
   '@embedded-postgres/linux-x64@19.0.0-beta.20':
     optional: true
 
-  '@embedded-postgres/windows-x64@19.0.0-beta.20':
-    optional: true
+  '@embedded-postgres/windows-x64@19.0.0-beta.20': {}
 
   '@esbuild/aix-ppc64@0.25.12':
     optional: true

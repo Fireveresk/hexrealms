@@ -11,7 +11,6 @@ import {
   generateWorld,
   hexKey,
   hexesWithin,
-  type Combat,
   type WorldMap,
 } from "@hexrealms/game-domain";
 import type {
@@ -23,6 +22,7 @@ import type {
 import type { EquipSlot } from "@hexrealms/game-domain";
 import { ITEMS } from "@hexrealms/game-domain";
 import { MemoryPersistence, type Persistence, type WorldSnapshot } from "./persistence/index.js";
+import type { CombatSnapshot } from "./persistence/types.js";
 
 /** Радиус обзора: гексы вокруг игрока со статусом visible. */
 export const VISIBLE_RADIUS = 2;
@@ -44,17 +44,8 @@ export interface DungeonRunState {
   mobPositions: Map<string, { q: number; r: number }>;
 }
 
-/** Активный бой (issue 16). In-memory: бой — короткая сессия. */
-export interface CombatEntry {
-  combatId: string;
-  worldId: string;
-  playerId: string;
-  /** Событие боя, которое бой разрешает при победе (null — данж-враги). */
-  eventId: string | null;
-  combat: Combat;
-  /** Множитель наград (issue 6): данж ×2, мини-босс ×3; по умолчанию 1. */
-  rewardsMultiplier?: number;
-}
+/** Активный бой (issue 16): состояние персистится (хвост in-memory → PG). */
+export type CombatEntry = CombatSnapshot;
 
 export interface WorldState {
   worldId: string;
@@ -253,15 +244,29 @@ export class WorldStore {
     return Promise.resolve(undefined);
   }
 
-  // --- Бои (issue 16): in-memory реестр активных боёв ---
+  // --- Бои (issue 16): кэш активных боёв поверх персистентности ---
   private combats = new Map<string, CombatEntry>();
 
-  createCombatEntry(entry: CombatEntry): void {
+  /** Создать бой: кэш + персистентность. */
+  async createCombatEntry(entry: CombatEntry): Promise<void> {
     this.combats.set(entry.combatId, entry);
+    await this.persistence.saveCombat(entry);
   }
 
-  getCombat(combatId: string): CombatEntry | undefined {
-    return this.combats.get(combatId);
+  /** Изменение состояния боя (каждый ход): кэш + upsert в персистентность. */
+  async saveCombatEntry(entry: CombatEntry): Promise<void> {
+    this.combats.set(entry.combatId, entry);
+    await this.persistence.saveCombat(entry);
+  }
+
+  /** Бой из кэша или лениво из персистентности (переживает рестарт сервера). */
+  async getCombat(combatId: string): Promise<CombatEntry | undefined> {
+    const cached = this.combats.get(combatId);
+    if (cached) return cached;
+    const snap = await this.persistence.getCombat(combatId);
+    if (!snap) return undefined;
+    this.combats.set(combatId, snap);
+    return snap;
   }
 
   // --- Идемпотентность команд (issue 12): делегирование в персистентность ---

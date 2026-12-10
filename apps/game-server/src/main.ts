@@ -287,7 +287,7 @@ export function createGameServer(options: GameServerOptions = {}) {
       } else {
         playerId = ANON_PLAYER_ID;
       }
-      const entry = store.getCombat(combatMatch[1]!);
+      const entry = await store.getCombat(combatMatch[1]!);
       if (!entry || entry.playerId !== playerId) {
         res.statusCode = 404;
         res.end(JSON.stringify({ code: "combat_not_found", message: "бой не найден" }));

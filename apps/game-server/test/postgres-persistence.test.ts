@@ -8,13 +8,16 @@
  *     той же БД отдаёт актуальную позицию (снапшот + replay журнала).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { spawn, execFileSync } from "node:child_process";
 import type { AddressInfo } from "node:net";
-import EmbeddedPostgres from "embedded-postgres";
+import type { ChildProcess } from "node:child_process";
+import pg from "pg";
 import type { DomainEvent } from "@hexrealms/game-contracts";
-import { neighborsOf } from "@hexrealms/game-domain";
+import { createCombat, neighborsOf } from "@hexrealms/game-domain";
 import { PostgresPersistence, PostgresPlayerDirectory } from "../src/persistence/postgres.js";
 import type { WorldSnapshot } from "../src/persistence/types.js";
 import { WorldStore } from "../src/store.js";
@@ -22,7 +25,6 @@ import { CommandHandler } from "../src/commands.js";
 import { createGameServer } from "../src/main.js";
 
 const PORT = 55000 + Math.floor(Math.random() * 4000);
-let pg: EmbeddedPostgres;
 let url: string;
 const dbs: Array<{ close(): Promise<void> }> = [];
 
@@ -33,25 +35,108 @@ function client(): PostgresPersistence {
   return db;
 }
 
+/**
+ * Поднимаем настоящий Postgres из бинарников embedded-postgres, но драйвер —
+ * свой: каталог репозитория содержит кириллицу («Документы»), а initdb с
+ * UTF8-кластером падает в бутстрапе, конвертируя CP1251-путь исполняемого
+ * файла. Junction на ASCII-путь (os.tmpdir) обходит это; junction не требует
+ * прав администратора и удаляется как ссылка, не трогая цель.
+ *
+ * Кластер создаём в UTF8/C: на локали ОС с кодовой страницей, отличной от
+ * UTF8, дефолтный initdb молча создаёт кластер в WIN1251, и символы вроде
+ * «→» из боевого лога не влезают в БД (то же требование — к продовой БД,
+ * см. .env.example).
+ */
+async function startEmbeddedPg(): Promise<{ stop(): Promise<void> }> {
+  const require = createRequire(import.meta.url);
+  // exports-пакета закрыт: резолвим главный вход и поднимаемся на каталог.
+  const pkgEntry = require.resolve("@embedded-postgres/windows-x64");
+  const nativeDir = join(dirname(pkgEntry), "..", "native");
+  const link = join(tmpdir(), `hexrealms-epg-${process.pid}-${PORT}`);
+  await symlink(nativeDir, link, "junction");
+
+  const bin = (name: string) => join(link, "bin", name);
+  const dataDir = await mkdtemp(join(tmpdir(), "hexrealms-pgdata-"));
+  // pwfile — вне dataDir: initdb требует пустой каталог данных.
+  const pwfile = join(tmpdir(), `hexrealms-pw-${process.pid}-${PORT}`);
+  await writeFile(pwfile, "postgres\n");
+  try {
+    execFileSync(
+      bin("initdb.exe"),
+      [
+        `--pgdata=${dataDir}`,
+        "--auth=password",
+        "--username=postgres",
+        `--pwfile=${pwfile}`,
+        "--lc-messages=C",
+        "--encoding=UTF8",
+        "--locale=C",
+      ],
+      { stdio: "pipe" },
+    );
+  } catch (e) {
+    await rm(link, { force: true });
+    throw e;
+  }
+
+  const proc: ChildProcess = spawn(
+    bin("postgres.exe"),
+    ["-D", dataDir, "-p", String(PORT), "-c", "listen_addresses=127.0.0.1"],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  proc.stderr?.on("data", () => {});
+  proc.stdout?.on("data", () => {});
+
+  // Ждём готовности: поллинг подключением (pg_isready отдельно искать не надо).
+  const deadline = Date.now() + 60_000;
+  let lastErr: unknown = null;
+  while (Date.now() < deadline) {
+    if (proc.exitCode !== null) break;
+    try {
+      const c = new pg.Client({
+        host: "127.0.0.1",
+        port: PORT,
+        user: "postgres",
+        password: "postgres",
+        database: "postgres",
+        connectionTimeoutMillis: 1000,
+      });
+      await c.connect();
+      await c.end();
+      break;
+    } catch (e) {
+      lastErr = e;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+  }
+  if (proc.exitCode !== null) {
+    await rm(link, { force: true });
+    throw new Error(`postgres exited early (code ${proc.exitCode}): ${String(lastErr)}`);
+  }
+
+  return {
+    async stop() {
+      proc.kill("SIGTERM");
+      await new Promise((r) => setTimeout(r, 500));
+      if (proc.exitCode === null) proc.kill("SIGKILL");
+      // junction удаляем как ссылку — каталог пакета не трогаем.
+      await rm(link, { force: true });
+      await rm(pwfile, { force: true });
+      await rm(dataDir, { recursive: true, force: true });
+    },
+  };
+}
+
+let pgServer: { stop(): Promise<void> };
+
 beforeAll(async () => {
-  // Уникальные порт и каталог: повторный прогон после упавшего теста
-  // не должен спотыкаться о залипший инстанс/каталог данных.
-  const dir = await mkdtemp(join(tmpdir(), "hexrealms-pg-"));
-  pg = new EmbeddedPostgres({
-    databaseDir: dir,
-    user: "postgres",
-    password: "postgres",
-    port: PORT,
-    persistent: false,
-  });
-  await pg.initialise();
-  await pg.start();
-  url = `postgresql://postgres:postgres@localhost:${PORT}/postgres`;
+  pgServer = await startEmbeddedPg();
+  url = `postgresql://postgres:postgres@127.0.0.1:${PORT}/postgres`;
 }, 180_000);
 
 afterAll(async () => {
   for (const db of dbs) await db.close();
-  await pg.stop();
+  await pgServer?.stop();
 });
 
 const WORLD_ID = "11111111-2222-4333-8444-555555555555";
@@ -159,6 +244,91 @@ describe("PostgresPersistence (issue 22)", () => {
       expect(view.hexes.length).toBeGreaterThan(0);
     } finally {
       await new Promise((resolve) => server.close(resolve));
+    }
+  }, 60_000);
+
+  it("контракт Persistence: активный бой (снапшот + upsert)", async () => {
+    const db = client();
+    await db.migrate();
+
+    // Бой через доменную фабрику: проверяем roundtrip полей обёртки и
+    // jsonb-состояния (полнота Combat — зона доменных тестов).
+    const combat = createCombat(
+      "pg-contract-seed",
+      { id: "player", name: "Герой", level: 1 },
+      [{ name: "Гоблин 1", tier: 1 }],
+    );
+    combat.log.push("бой начался");
+    const entry = {
+      combatId: "55555555-2222-4555-8555-555555555555",
+      worldId: WORLD_ID,
+      playerId: PLAYER_ID,
+      eventId: null,
+      combat,
+      rewardsMultiplier: 3,
+    };
+    await db.saveCombat(entry);
+    // Повторная запись — upsert (изменение состояния после хода).
+    await db.saveCombat({ ...entry, combat: { ...combat, round: 2, log: ["ход"] } });
+    const loaded = await db.getCombat(entry.combatId);
+    expect(loaded?.combat.round).toBe(2);
+    expect(loaded?.combat.log).toEqual(["ход"]);
+    expect(loaded?.rewardsMultiplier).toBe(3);
+    expect(loaded?.worldId).toBe(WORLD_ID);
+    expect(await db.getCombat("66666666-2222-4555-8555-555555555555")).toBeUndefined();
+  }, 60_000);
+
+  it("бой переживает рестарт сервера (ленивая загрузка из БД)", async () => {
+    const persistence = client();
+    await persistence.migrate();
+
+    // «Первая жизнь»: мир → подошли к battle-событию → начали бой → один ход.
+    let worldId = "";
+    let combatId = "";
+    {
+      const store = new WorldStore(persistence);
+      const state = await store.createWorld(PLAYER_ID, "pg-combat", "small");
+      worldId = state.worldId;
+      const battle = state.map.events.find((e) => e.kind === "battle")!;
+      state.playerPosition = { q: battle.q, r: battle.r };
+      const handler = new CommandHandler(store);
+      const r = await handler.execute(
+        { type: "ResolveEvent", worldId, eventId: battle.id },
+        PLAYER_ID,
+      );
+      expect(r.ok).toBe(true);
+      if (!r.ok) throw new Error("ResolveEvent отклонён");
+      const started = r.events.find((e) => e.type === "CombatStarted");
+      if (!started || !("combatId" in started)) throw new Error("CombatStarted не пришёл");
+      combatId = started.combatId;
+      const step = await handler.execute(
+        { type: "SubmitCombatAction", combatId, action: { kind: "attack" } },
+        PLAYER_ID,
+      );
+      expect(step.ok).toBe(true);
+    }
+
+    // «Рестарт»: новый стек поверх той же БД — боя в кэше нет,
+    // он поднимается из PG лениво, и бой доигрывается до терминальной фазы.
+    {
+      const store = new WorldStore(persistence);
+      const handler = new CommandHandler(store);
+      const entry = await store.getCombat(combatId);
+      expect(entry, "бой восстановлен из БД").toBeDefined();
+      expect(entry!.combat.log.length).toBeGreaterThan(0);
+      expect(entry!.combat.phase).not.toBe("created");
+
+      let guard = 0;
+      while (entry!.combat.phase === "actor_turn" && guard < 60) {
+        const r = await handler.execute(
+          { type: "SubmitCombatAction", combatId, action: { kind: "attack" } },
+          PLAYER_ID,
+        );
+        expect(r.ok).toBe(true);
+        if (!r.ok) break;
+        guard++;
+      }
+      expect(["victory", "defeat", "retreat"]).toContain(entry!.combat.phase);
     }
   }, 60_000);
 

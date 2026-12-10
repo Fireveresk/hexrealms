@@ -125,7 +125,7 @@ describe("инвентарь (issue 5)", () => {
     if (!r.ok) return;
     const started = r.events.find((e) => e.type === "CombatStarted");
     if (!started || !("combatId" in started)) throw new Error("CombatStarted не пришёл");
-    const entry = ctx.store.getCombat(started.combatId as string)!;
+    const entry = (await ctx.store.getCombat(started.combatId as string))!;
     const player = entry.combat.actors.find((a) => a.id === "player")!;
     // Уровень 1: атака 5; ржавый меч +2 → 7.
     expect(player.attack).toBe(7);

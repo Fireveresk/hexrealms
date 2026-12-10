@@ -55,7 +55,7 @@ async function startBattle(handler: CommandHandler, store: WorldStore): Promise<
   expect(r.ok).toBe(true);
   if (!r.ok) throw new Error("ResolveEvent отклонён");
   const started = r.events.find((e) => e.type === "CombatStarted") as CombatStartedEvent;
-  const entry = store.getCombat(started.combatId);
+  const entry = await store.getCombat(started.combatId);
   expect(entry).toBeDefined();
   return entry!.combat;
 }

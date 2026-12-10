@@ -160,7 +160,7 @@ describe("прогрессия героя (issue 4)", () => {
     const state = (await store.get(worldId))!;
     const combatId = await startBattleAt(ctx, state);
     void combatId;
-    const entry = store.getCombat(combatId);
+    const entry = await store.getCombat(combatId);
     expect(entry).toBeDefined();
     const player = entry!.combat.actors.find((a) => a.id === "player")!;
     // Уровень 2: 20+6=26 база; toughness +15 → 41.

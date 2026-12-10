@@ -1,5 +1,6 @@
 import type { DomainEvent } from "@hexrealms/game-contracts";
 import type {
+  CombatSnapshot,
   Persistence,
   SequencedEvent,
   WorldSnapshot,
@@ -10,6 +11,7 @@ export class MemoryPersistence implements Persistence {
   private logs = new Map<string, SequencedEvent[]>();
   private snapshots = new Map<string, WorldSnapshot>();
   private commandResults = new Map<string, DomainEvent[]>();
+  private combats = new Map<string, CombatSnapshot>();
 
   appendEvents(worldId: string, events: SequencedEvent[]): void {
     const log = this.logs.get(worldId) ?? [];
@@ -39,5 +41,13 @@ export class MemoryPersistence implements Persistence {
 
   listSnapshotsByMember(playerId: string): WorldSnapshot[] {
     return [...this.snapshots.values()].filter((s) => s.memberIds.includes(playerId));
+  }
+
+  saveCombat(entry: CombatSnapshot): void {
+    this.combats.set(entry.combatId, entry);
+  }
+
+  getCombat(combatId: string): CombatSnapshot | undefined {
+    return this.combats.get(combatId);
   }
 }

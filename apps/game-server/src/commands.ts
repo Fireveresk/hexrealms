@@ -289,7 +289,7 @@ export class CommandHandler {
         };
       }
       case "SubmitCombatAction": {
-        const entry = this.store.getCombat(command.combatId);
+        const entry = await this.store.getCombat(command.combatId);
         const entryWorld = entry ? await this.store.get(entry.worldId) : undefined;
         // Кооп: действовать в бою может любой участник отряда мира (issue 24).
         if (!entry || !entryWorld || !entryWorld.memberIds.includes(playerId)) {
@@ -390,10 +390,11 @@ export class CommandHandler {
       // Лут данжа сильнее мирового (issue 6): ×2, мини-босс ×3.
       rewardsMultiplier: dungeon ? (boss ? 3 : 2) : 1,
     };
-    this.store.createCombatEntry(entry);
+    await this.store.createCombatEntry(entry);
     // Инициатива могла отдать первый ход врагу (tie-break по id) —
     // прогоняем вражеские ходы до очереди игрока.
     this.runEnemyTurns(entry);
+    await this.store.saveCombatEntry(entry);
 
     const started: DomainEvent = {
       type: "CombatStarted",
@@ -427,7 +428,7 @@ export class CommandHandler {
 
   /** Ход игрока + автоматические ходы врагов до очереди игрока (issue 16). */
   private async advanceCombat(
-    entry: NonNullable<ReturnType<WorldStore["getCombat"]>>,
+    entry: CombatEntry,
     action: {
       kind: "attack" | "ability" | "retreat";
       abilityId?: string | undefined;
@@ -450,6 +451,7 @@ export class CommandHandler {
     this.runEnemyTurns(entry);
     if (entry.combat.phase !== "actor_turn") {
       // Бой завершился до хода игрока (например, поражение от стартовых ходов).
+      await this.store.saveCombatEntry(entry);
       const event: DomainEvent = {
         type: "CombatActionResolved",
         combatId: entry.combatId,
@@ -516,6 +518,9 @@ export class CommandHandler {
       }
       await this.store.persistSnapshot(state);
     }
+
+    // Состояние боя после хода — в персистентность (переживает рестарт).
+    await this.store.saveCombatEntry(entry);
 
     const logLines = combat.log;
     const events: DomainEvent[] = [

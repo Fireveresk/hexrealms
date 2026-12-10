@@ -19,7 +19,9 @@ import {
 import { eq, and, asc, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import type { DomainEvent } from "@hexrealms/game-contracts";
+import type { Combat } from "@hexrealms/game-domain";
 import type {
+  CombatSnapshot,
   Persistence,
   SequencedEvent,
   WorldSnapshot,
@@ -76,6 +78,18 @@ export const players = pgTable("players", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** Активные бои (хвост issue 11): состояние целиком в jsonb, upsert на каждый ход. */
+export const combats = pgTable("combats", {
+  id: uuid("id").primaryKey(),
+  worldId: uuid("world_id").notNull(),
+  playerId: uuid("player_id").notNull(),
+  // Id события мира/данжа — НЕ uuid (worldgen: "evt-…"), поэтому text.
+  eventId: text("event_id"),
+  rewardsMultiplier: integer("rewards_multiplier"),
+  combat: jsonb("combat").$type<Combat>().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 const MIGRATIONS = `
 CREATE TABLE IF NOT EXISTS worlds (
   id uuid PRIMARY KEY,
@@ -118,14 +132,40 @@ CREATE TABLE IF NOT EXISTS players (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE worlds ADD COLUMN IF NOT EXISTS dungeon_run jsonb;
+CREATE TABLE IF NOT EXISTS combats (
+  id uuid PRIMARY KEY,
+  world_id uuid NOT NULL,
+  player_id uuid NOT NULL,
+  event_id text,
+  rewards_multiplier integer,
+  combat jsonb NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
 `;
+
+/**
+ * Node держит строки в Unicode — клиентская кодировка всегда UTF8.
+ * Иначе на Windows сервер берёт кодовую страницу ОС (WIN1251) и кириллица
+ * со стрелками боевого лога («→») падает с ошибкой конвертации.
+ * Вариант через options в startup-пакете на pg 8.x не сработал — ставим
+ * session-кодировку при каждом подключении пула.
+ */
+function utf8Pool(connectionString: string): Pool {
+  const pool = new Pool({ connectionString });
+  pool.on("connect", (client) => {
+    void client.query("SET client_encoding TO 'UTF8'").catch(() => {
+      // Ошибка всплывёт в запросе; кодировка — best-effort.
+    });
+  });
+  return pool;
+}
 
 export class PostgresPersistence implements Persistence {
   private db: NodePgDatabase;
   private pool: Pool;
 
   constructor(connectionString: string) {
-    this.pool = new Pool({ connectionString });
+    this.pool = utf8Pool(connectionString);
     this.db = drizzle(this.pool);
   }
 
@@ -269,6 +309,45 @@ export class PostgresPersistence implements Persistence {
       .limit(1);
     return rows[0]?.result;
   }
+
+  async saveCombat(entry: CombatSnapshot): Promise<void> {
+    await this.db
+      .insert(combats)
+      .values({
+        id: entry.combatId,
+        worldId: entry.worldId,
+        playerId: entry.playerId,
+        eventId: entry.eventId,
+        rewardsMultiplier: entry.rewardsMultiplier ?? null,
+        combat: entry.combat,
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: combats.id,
+        set: {
+          worldId: entry.worldId,
+          playerId: entry.playerId,
+          eventId: entry.eventId,
+          rewardsMultiplier: entry.rewardsMultiplier ?? null,
+          combat: entry.combat,
+          updatedAt: new Date(),
+        },
+      });
+  }
+
+  async getCombat(combatId: string): Promise<CombatSnapshot | undefined> {
+    const rows = await this.db.select().from(combats).where(eq(combats.id, combatId)).limit(1);
+    const row = rows[0];
+    if (!row) return undefined;
+    return {
+      combatId: row.id,
+      worldId: row.worldId,
+      playerId: row.playerId,
+      eventId: row.eventId,
+      combat: row.combat,
+      rewardsMultiplier: row.rewardsMultiplier ?? undefined,
+    };
+  }
 }
 
 /** Каталог игроков собственного auth (issue 23) поверх того же подключения. */
@@ -277,7 +356,7 @@ export class PostgresPlayerDirectory implements PlayerDirectory {
   private pool: Pool;
 
   constructor(connectionString: string) {
-    this.pool = new Pool({ connectionString });
+    this.pool = utf8Pool(connectionString);
     this.db = drizzle(this.pool);
   }
 

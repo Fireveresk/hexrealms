@@ -4,6 +4,7 @@
  * и PostgreSQL через Drizzle (DATABASE_URL).
  */
 import type { DomainEvent, WorldSize } from "@hexrealms/game-contracts";
+import type { Combat } from "@hexrealms/game-domain";
 
 export interface SequencedEvent {
   seq: number;
@@ -50,6 +51,22 @@ export interface WorldSnapshot {
   eventCount: number;
 }
 
+/**
+ * Активный бой (issue 16). Раньше жил только в памяти; теперь сериализуется
+ * в персистентность — бой переживает рестарт сервера (состояние из PG
+ * поднимается лениво, боевой лог — внутри combat).
+ */
+export interface CombatSnapshot {
+  combatId: string;
+  worldId: string;
+  playerId: string;
+  /** Событие боя, которое бой разрешает при победе (null — данж-враги). */
+  eventId: string | null;
+  combat: Combat;
+  /** Множитель наград (issue 6): данж ×2, мини-босс ×3; по умолчанию 1. */
+  rewardsMultiplier?: number | undefined;
+}
+
 export interface Persistence {
   appendEvents(worldId: string, events: SequencedEvent[]): void | Promise<void>;
   getEventLog(worldId: string): DomainEvent[] | Promise<DomainEvent[]>;
@@ -70,6 +87,12 @@ export interface Persistence {
   listSnapshotsByMember(
     playerId: string,
   ): WorldSnapshot[] | Promise<WorldSnapshot[]>;
+  /** Активный бой: upsert (создание и каждое изменение состояния). */
+  saveCombat(entry: CombatSnapshot): void | Promise<void>;
+  /** Бой по id; undefined — не найден. */
+  getCombat(
+    combatId: string,
+  ): CombatSnapshot | undefined | Promise<CombatSnapshot | undefined>;
 }
 
 /** Для CreateWorld мир ещё не существует — скоуп владельца. */

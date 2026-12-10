@@ -132,6 +132,17 @@ export const InviteToPartyCommandSchema = z
   .strict();
 export type InviteToPartyCommand = z.infer<typeof InviteToPartyCommandSchema>;
 
+/** Левел-ап (issue 4): выбрать усиление из предложенных. */
+export const ChoosePerkCommandSchema = z
+  .object({
+    type: z.literal("ChoosePerk"),
+    commandId: z.string().uuid().optional(),
+    worldId: z.string().uuid(),
+    perkId: z.string().min(1),
+  })
+  .strict();
+export type ChoosePerkCommand = z.infer<typeof ChoosePerkCommandSchema>;
+
 export const CommandSchema = z.discriminatedUnion("type", [
   CreateWorldCommandSchema,
   MoveToCommandSchema,
@@ -140,6 +151,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
   ExitDungeonCommandSchema,
   SubmitCombatActionCommandSchema,
   InviteToPartyCommandSchema,
+  ChoosePerkCommandSchema,
 ]);
 export type Command = z.infer<typeof CommandSchema>;
 
@@ -314,6 +326,39 @@ export const PartyMemberAddedEventSchema = z
   .strict();
 export type PartyMemberAddedEvent = z.infer<typeof PartyMemberAddedEventSchema>;
 
+/** Предложение усилений при левел-апе (issue 4): варианты — из справочника домена. */
+export const PerkChoiceOfferedEventSchema = z
+  .object({
+    type: z.literal("PerkChoiceOffered"),
+    worldId: z.string().uuid(),
+    playerId: z.string().uuid(),
+    level: z.number().int().min(2),
+    options: z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          name: z.string().min(1),
+          description: z.string().min(1),
+        }),
+      )
+      .min(2),
+    occurredAt: z.string(),
+  })
+  .strict();
+export type PerkChoiceOfferedEvent = z.infer<typeof PerkChoiceOfferedEventSchema>;
+
+/** Усиление выбрано и применено (issue 4). */
+export const PerkChosenEventSchema = z
+  .object({
+    type: z.literal("PerkChosen"),
+    worldId: z.string().uuid(),
+    playerId: z.string().uuid(),
+    perkId: z.string().min(1),
+    occurredAt: z.string(),
+  })
+  .strict();
+export type PerkChosenEvent = z.infer<typeof PerkChosenEventSchema>;
+
 export const DomainEventSchema = z.discriminatedUnion("type", [
   WorldCreatedEventSchema,
   HexEnteredEventSchema,
@@ -323,6 +368,8 @@ export const DomainEventSchema = z.discriminatedUnion("type", [
   CombatStartedEventSchema,
   CombatActionResolvedEventSchema,
   PartyMemberAddedEventSchema,
+  PerkChoiceOfferedEventSchema,
+  PerkChosenEventSchema,
 ]);
 export type DomainEvent = z.infer<typeof DomainEventSchema>;
 
@@ -366,6 +413,11 @@ export const WorldViewSchema = z
     /** Участники отряда (issue 24): владелец первым; ходы свободные —
      * любой участник двигает общую позицию отряда. */
     memberIds: z.array(z.string().uuid()),
+    /** Герой и прогрессия (issue 4): выбранные усиления и ожидающий выбор. */
+    hero: z.object({
+      perks: z.array(z.string()),
+      pendingPerkChoice: z.boolean(),
+    }),
   })
   .strict();
 export type WorldView = z.infer<typeof WorldViewSchema>;
@@ -389,6 +441,8 @@ export const CommandRejectionSchema = z
       "target_not_found",
       "not_owner",
       "already_member",
+      "no_pending_perk",
+      "invalid_perk",
       "unauthorized",
     ]),
     message: z.string(),

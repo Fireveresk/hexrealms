@@ -4,6 +4,7 @@
  * с наградами и возвратом на карту. Полноценные анимации — фаза 3.
  */
 import { useEffect, useRef, useState } from "react";
+import { PERKS } from "@hexrealms/game-domain";
 import { gameStore, useGameStore } from "../game/store.js";
 import { theme } from "../content.js";
 
@@ -22,7 +23,11 @@ const OUTCOME_TITLES: Record<string, string> = {
 };
 
 export function BattleScreen() {
-  const { combat, lastCombatRewards } = useGameStore();
+  const { combat, lastCombatRewards, view } = useGameStore();
+  // Левел-ап (issue 4): пока ждёт выбор усиления — показываем варианты.
+  const perkOptions = view?.hero.pendingPerkChoice
+    ? PERKS.filter((p) => !view.hero.perks.includes(p.id))
+    : [];
   // id бойцов, потерявших HP с последней проекции: ключ — длина лога,
   // чтобы вспышка перезапускалась на каждом новом событии.
   const [flash, setFlash] = useState<Record<string, number>>({});
@@ -111,6 +116,22 @@ export function BattleScreen() {
           data-testid="combat-result"
         >
           <p className="text-sm font-semibold">{OUTCOME_TITLES[combat.state] ?? combat.state}</p>
+          {perkOptions.length > 0 && (
+            <div className="flex flex-col gap-1.5" data-testid="perk-choice">
+              <p className="text-xs text-emerald-300">Новый уровень — выберите усиление:</p>
+              {perkOptions.map((perk) => (
+                <button
+                  key={perk.id}
+                  type="button"
+                  className="rounded-lg bg-emerald-800 px-3 py-2 text-left text-xs text-white active:bg-emerald-700"
+                  onClick={() => void gameStore.choosePerk(perk.id)}
+                  data-testid={`perk-${perk.id}`}
+                >
+                  {perk.name} — {perk.description}
+                </button>
+              ))}
+            </div>
+          )}
           {combat.state === "victory" && lastCombatRewards && (
             <p className="text-xs text-amber-300" data-testid="combat-rewards">
               Награды: +{lastCombatRewards.gold} золота, +{lastCombatRewards.experience} опыта

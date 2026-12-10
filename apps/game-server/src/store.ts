@@ -64,6 +64,8 @@ export interface WorldState {
   dungeonRun: DungeonRunState | null;
   gold: number;
   experience: number;
+  /** Герой (issue 4): выбранные усиления + флаг ожидающего выбора. */
+  hero: { perks: string[]; pendingPerkChoice: boolean };
 }
 
 export type Listener = (event: DomainEvent) => void;
@@ -139,6 +141,9 @@ export class WorldStore {
         : null,
       gold: snap.gold,
       experience: snap.experience,
+      hero: snap.hero
+        ? { perks: [...snap.hero.perks], pendingPerkChoice: snap.hero.pendingPerkChoice }
+        : { perks: [], pendingPerkChoice: false },
     };
     // Доматываем события, произошедшие после снапшота.
     for (const event of log.slice(snap.eventCount)) {
@@ -170,6 +175,7 @@ export class WorldStore {
       dungeonRun: null,
       gold: 0,
       experience: 0,
+      hero: { perks: [], pendingPerkChoice: false },
     };
     this.logs.set(worldId, []);
     this.states.set(worldId, state);
@@ -263,6 +269,7 @@ export class WorldStore {
       gold: state.gold,
       experience: state.experience,
       memberIds: [...state.memberIds],
+      hero: { perks: [...state.hero.perks], pendingPerkChoice: state.hero.pendingPerkChoice },
       eventCount: this.logs.get(state.worldId)?.length ?? 0,
     };
   }
@@ -337,6 +344,20 @@ export class WorldStore {
     await this.saveSnapshot(state);
   }
 
+  /** Выбрать усиление (issue 4); эмитит PerkChosen и сохраняет снапшот. */
+  async choosePerk(state: WorldState, perkId: string): Promise<void> {
+    if (!state.hero.perks.includes(perkId)) state.hero.perks.push(perkId);
+    state.hero.pendingPerkChoice = false;
+    await this.emit(state.worldId, {
+      type: "PerkChosen",
+      worldId: state.worldId,
+      playerId: state.playerId,
+      perkId,
+      occurredAt: new Date().toISOString(),
+    });
+    await this.saveSnapshot(state);
+  }
+
   /** Создать экземпляр данжа (issue 15). Карта — детерминирована от seed. */
   async enterDungeon(state: WorldState, eventId: string): Promise<string> {
     const runId = randomUUID();
@@ -401,6 +422,7 @@ export class WorldStore {
       explored: new Set(),
       dungeonRun: null,
       gold: 0,
+      hero: { perks: [], pendingPerkChoice: false },
       experience: 0,
     };
     for (const event of log) {
@@ -452,6 +474,12 @@ function applyEvent(state: WorldState, event: DomainEvent): void {
       if (!state.memberIds.includes(event.memberId)) {
         state.memberIds.push(event.memberId);
       }
+      break;
+    case "PerkChosen":
+      if (!state.hero.perks.includes(event.perkId)) {
+        state.hero.perks.push(event.perkId);
+      }
+      state.hero.pendingPerkChoice = false;
       break;
     default:
       break;
@@ -519,5 +547,9 @@ export function buildWorldView(state: WorldState): WorldView {
     experience: state.experience,
     dungeonRunId: run ? run.runId : null,
     memberIds: [...state.memberIds],
+    hero: {
+      perks: [...state.hero.perks],
+      pendingPerkChoice: state.hero.pendingPerkChoice,
+    },
   };
 }

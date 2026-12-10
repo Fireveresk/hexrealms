@@ -262,6 +262,18 @@ export function createGameStore({ api }: StoreDeps) {
       }
     },
 
+    /** Выбрать усиление при левел-апе (issue 4). */
+    async choosePerk(perkId: string): Promise<void> {
+      if (!state.worldId) return;
+      try {
+        const events = await api.command({ type: "ChoosePerk", worldId: state.worldId, perkId });
+        for (const e of events) await handleServerEvent(e);
+        await refreshView();
+      } catch (err) {
+        set({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
     clearError(): void {
       set({ error: null });
     },

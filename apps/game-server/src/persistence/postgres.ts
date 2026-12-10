@@ -41,6 +41,7 @@ export const worlds = pgTable("worlds", {
   gold: integer("gold").notNull().default(0),
   experience: integer("experience").notNull().default(0),
   memberIds: jsonb("member_ids").$type<string[]>().notNull().default([]),
+  hero: jsonb("hero").$type<WorldSnapshot["hero"]>(),
   eventCount: integer("event_count").notNull().default(0),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
@@ -95,6 +96,7 @@ ALTER TABLE worlds ADD COLUMN IF NOT EXISTS member_ids jsonb NOT NULL DEFAULT '[
 -- Старые миры: отряд = владелец (member_ids='[]' до миграции быть не могло
 -- валидно: владелец всегда участник).
 UPDATE worlds SET member_ids = jsonb_build_array(player_id::text) WHERE member_ids = '[]'::jsonb;
+ALTER TABLE worlds ADD COLUMN IF NOT EXISTS hero jsonb;
 CREATE TABLE IF NOT EXISTS world_events (
   world_id uuid NOT NULL,
   seq integer NOT NULL,
@@ -166,6 +168,7 @@ export class PostgresPersistence implements Persistence {
         gold: s.gold,
         experience: s.experience,
         memberIds: s.memberIds,
+        hero: s.hero,
         eventCount: s.eventCount,
         updatedAt: new Date(),
       })
@@ -183,6 +186,7 @@ export class PostgresPersistence implements Persistence {
           gold: s.gold,
           experience: s.experience,
           memberIds: s.memberIds,
+          hero: s.hero,
           eventCount: s.eventCount,
           updatedAt: new Date(),
         },
@@ -205,6 +209,7 @@ export class PostgresPersistence implements Persistence {
       gold: row.gold,
       experience: row.experience,
       memberIds: row.memberIds,
+      hero: row.hero ?? undefined,
       eventCount: row.eventCount,
     };
   }
@@ -226,6 +231,7 @@ export class PostgresPersistence implements Persistence {
       gold: row.gold,
       experience: row.experience,
       memberIds: row.memberIds,
+      hero: row.hero ?? undefined,
       eventCount: row.eventCount,
     }));
   }

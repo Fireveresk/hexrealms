@@ -6,6 +6,7 @@
  * Детерминизм: вся случайность — через Rng от (seed, actionCount).
  */
 import { Rng, hashSeed } from "./rng.js";
+import { applyPerks } from "./hero.js";
 
 export type CombatPhase =
   | "created"
@@ -68,15 +69,16 @@ export function levelForExperience(experience: number): number {
   return 1 + Math.floor(experience / 100);
 }
 
-export function playerStats(level: number): {
+export function playerStats(level: number, perkIds: readonly string[] = []): {
   maxHp: number; attack: number; defense: number; speed: number;
 } {
-  return {
+  const base = {
     maxHp: 20 + 6 * (level - 1),
     attack: 5 + 2 * (level - 1),
     defense: level,
     speed: 5 + level,
   };
+  return perkIds.length > 0 ? applyPerks(base, perkIds) : base;
 }
 
 export function enemyStats(tier: 1 | 2 | 3): {
@@ -90,7 +92,7 @@ export function enemyStats(tier: 1 | 2 | 3): {
   };
 }
 
-export interface PlayerInput { id: string; name: string; level: number }
+export interface PlayerInput { id: string; name: string; level: number; perkIds?: string[] }
 export interface EnemyInput { name: string; tier: 1 | 2 | 3 }
 
 /** POWER_STRIKE: множитель урона и перезарядка в раундах. */
@@ -98,7 +100,7 @@ export const POWER_STRIKE = { abilityId: "power_strike", multiplier: 1.6, cooldo
 const POISON = { chance: 0.35, power: 2, rounds: 3 };
 
 export function createCombat(seed: string, player: PlayerInput, enemies: EnemyInput[]): Combat {
-  const p = playerStats(player.level);
+  const p = playerStats(player.level, player.perkIds ?? []);
   const playerCombatant: Combatant = {
     id: "player",
     name: player.name,

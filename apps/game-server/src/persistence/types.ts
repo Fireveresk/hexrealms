@@ -33,6 +33,8 @@ export interface WorldSnapshot {
   experience: number;
   /** Участники отряда (issue 24); playerId — владелец (первый элемент). */
   memberIds: string[];
+  /** Герой (issue 4); опционально — старые снапшоты без героя валидны. */
+  hero?: { perks: string[]; pendingPerkChoice: boolean } | undefined;
   /** Сколько событий журнала уже учтено в снапшоте. */
   eventCount: number;
 }

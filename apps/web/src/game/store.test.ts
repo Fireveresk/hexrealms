@@ -48,6 +48,7 @@ function makeView(overrides: Partial<WorldView> = {}): WorldView {
     worldId: WORLD_ID,
     playerId: "00000000-0000-0000-0000-000000000000",
     memberIds: ["00000000-0000-0000-0000-000000000000"],
+    hero: { perks: [], pendingPerkChoice: false },
     size: "small",
     playerPosition: { q: 0, r: 0 },
     hexes: [

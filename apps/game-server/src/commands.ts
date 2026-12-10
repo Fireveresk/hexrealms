@@ -20,6 +20,8 @@ import {
   levelForExperience,
   submitAction as submitCombatAction,
   Rng,
+  PERKS,
+  perkById,
   type CombatAction,
 } from "@hexrealms/game-domain";
 import type {
@@ -218,6 +220,25 @@ export class CommandHandler {
           deduplicated: false,
         };
       }
+      case "ChoosePerk": {
+        const owned = await this.ownedWorld(command.worldId, playerId);
+        if (!("state" in owned)) return owned;
+        const { state } = owned;
+        if (!state.hero.pendingPerkChoice) {
+          return reject("no_pending_perk", "нет ожидающего выбора усиления");
+        }
+        const perk = perkById(command.perkId);
+        if (!perk || state.hero.perks.includes(perk.id)) {
+          return reject("invalid_perk", "неизвестное или уже выбранное усиление");
+        }
+        const before = this.store.getEvents(state.worldId).length;
+        await this.store.choosePerk(state, command.perkId);
+        return {
+          ok: true,
+          events: this.store.getEvents(state.worldId).slice(before) as DomainEvent[],
+          deduplicated: false,
+        };
+      }
       case "SubmitCombatAction": {
         const entry = this.store.getCombat(command.combatId);
         const entryWorld = entry ? await this.store.get(entry.worldId) : undefined;
@@ -242,7 +263,8 @@ export class CommandHandler {
     const names = this.theme().enemyNames;
     const rng = new Rng(h);
     const enemies = Array.from({ length: count }, (_, i) => ({
-      name: `${names[(h >> (i * 4)) % names.length]!} ${i + 1}`,
+      // Беззнаковый сдвиг: h >> n может уйти в минус и дать индекс -1.
+      name: `${names[(h >>> (i * 4)) % names.length]!} ${i + 1}`,
       tier: (1 + (rng.int(0, 2))) as 1 | 2 | 3,
     }));
 
@@ -250,6 +272,7 @@ export class CommandHandler {
       id: "player",
       name: this.theme().playerName,
       level: levelForExperience(state.experience),
+      perkIds: [...state.hero.perks],
     }, enemies);
 
     const entry: CombatEntry = {
@@ -344,11 +367,31 @@ export class CommandHandler {
 
     // --- Исход: награды и разрешение события ---
     let rewards: { gold: number; experience: number } | undefined;
+    let perkOffered: DomainEvent | undefined;
     if (result.outcome === "victory") {
       const h = hashSeed(`rewards:${entry.combatId}`);
       rewards = { gold: 10 + (h % 30), experience: 8 + (h % 20) };
       state.gold += rewards.gold;
+      const levelBefore = levelForExperience(state.experience);
       state.experience += rewards.experience;
+      // Левел-ап (issue 4): открываем выбор усиления, пока есть невыбранные.
+      const levelAfter = levelForExperience(state.experience);
+      const options = PERKS.filter((p) => !state.hero.perks.includes(p.id));
+      if (levelAfter > levelBefore && options.length > 0) {
+        state.hero.pendingPerkChoice = true;
+        perkOffered = {
+          type: "PerkChoiceOffered",
+          worldId: state.worldId,
+          playerId: state.playerId,
+          level: levelAfter,
+          options: options.map((p) => ({
+            id: p.id,
+            name: p.name,
+            description: p.description,
+          })),
+          occurredAt: new Date().toISOString(),
+        };
+      }
       if (entry.eventId) {
         state.pendingEvents.delete(entry.eventId);
         state.resolvedEvents.add(entry.eventId);
@@ -357,16 +400,19 @@ export class CommandHandler {
     }
 
     const logLines = combat.log;
-    const event: DomainEvent = {
-      type: "CombatActionResolved",
-      combatId: entry.combatId,
-      state: combat.phase,
-      actorId: "player",
-      log: logLines,
-      ...(rewards ? { rewards } : {}),
-      occurredAt: new Date().toISOString(),
-    };
-    return { ok: true, events: [event], deduplicated: false };
+    const events: DomainEvent[] = [
+      {
+        type: "CombatActionResolved",
+        combatId: entry.combatId,
+        state: combat.phase,
+        actorId: "player",
+        log: logLines,
+        ...(rewards ? { rewards } : {}),
+        occurredAt: new Date().toISOString(),
+      },
+    ];
+    if (perkOffered) events.push(perkOffered);
+    return { ok: true, events, deduplicated: false };
   }
 }
 

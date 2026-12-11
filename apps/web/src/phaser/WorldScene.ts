@@ -29,8 +29,15 @@ const EVENT_SPRITE_SLOT: Partial<Record<WorldEventKind, SpriteSlot>> = {
   quest: "quest",
 };
 
+/** «Агро»-события (GH #3): маркер пульсирует, привлекая внимание. */
+const PULSING_EVENTS: ReadonlySet<WorldEventKind> = new Set(["battle", "dungeon", "cave"]);
+
 /** Масштаб 16px-спрайта внутри гекса (HEX_SIZE 22). */
 const SPRITE_SCALE = 1.6;
+
+/** Длительности анимаций мира (GH #3): движение героя, снятие тумана. */
+const HERO_MOVE_MS = 280;
+const FOG_FADE_MS = 350;
 
 /** Спрайт слота как Phaser-объект; null — рисовать полигонный фолбэк. */
 function addSlotImage(
@@ -77,6 +84,13 @@ export class WorldScene extends Phaser.Scene {
   private selectedRing: Phaser.GameObjects.Arc | null = null;
   private eventsRef: WorldSceneEvents = {};
   private centeredOnPlayer = false;
+  // GH #3: персистентный маркер героя (не пересоздаётся между рендерами —
+  // ходит твином, а не «телепортируется»).
+  private heroMarker: Phaser.GameObjects.Image | Phaser.GameObjects.Arc | null = null;
+  private heroHalo: Phaser.GameObjects.Arc | null = null;
+  private lastWorldId: string | null = null;
+  /** Туман прошлого кадра: key → fog; смена на visible — плавное проявление. */
+  private prevFog = new Map<string, string>();
 
   constructor() {
     super("WorldScene");
@@ -100,6 +114,8 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private renderView(view: WorldView): void {
+    // Твины старых маркеров гасим до уничтожения (иначе утечки твинов).
+    if (this.markerLayer) this.tweens.killTweensOf(this.markerLayer.getAll());
     this.hexLayer?.removeAll(true);
     this.markerLayer?.removeAll(true);
     this.selectedRing = null;
@@ -107,6 +123,9 @@ export class WorldScene extends Phaser.Scene {
     const moveTargets = new Set(
       legalMoveTargets(view).map((h) => `${h.q},${h.r}`),
     );
+    // Смена мира — телепорт героя допустим; внутри мира — только твин.
+    const worldChanged = this.lastWorldId !== view.worldId;
+    this.lastWorldId = view.worldId;
 
     for (const hex of view.hexes) {
       const { x, y } = hexToPixel(hex.q, hex.r);
@@ -115,8 +134,7 @@ export class WorldScene extends Phaser.Scene {
       const color = TERRAIN_COLORS[hex.terrain ?? "plains"];
       const poly = this.add
         .polygon(x, y, polygonPoints, color)
-        .setStrokeStyle(1, 0x0b0f14, 0.6)
-        .setAlpha(hex.fog === "visible" ? 1 : 0.45);
+        .setStrokeStyle(1, 0x0b0f14, 0.6);
       poly.setData("q", hex.q);
       poly.setData("r", hex.r);
       poly.setData("terrain", hex.terrain);
@@ -130,6 +148,17 @@ export class WorldScene extends Phaser.Scene {
       });
       this.hexLayer!.add(poly);
 
+      // GH #3: снятие тумана — плавное проявление гекса; без смены
+      // тумана — статичная альфа как раньше.
+      const key = `${hex.q},${hex.r}`;
+      const targetAlpha = hex.fog === "visible" ? 1 : 0.45;
+      const fogLifted = !worldChanged && hex.fog === "visible" && this.prevFog.get(key) !== "visible";
+      poly.setAlpha(fogLifted ? 0.3 : targetAlpha);
+      if (fogLifted) {
+        this.tweens.add({ targets: poly, alpha: targetAlpha, duration: FOG_FADE_MS, ease: "Sine.easeOut" });
+      }
+      this.prevFog.set(key, hex.fog);
+
       // Индикация доступного хода (issue 18): тонкое светлое кольцо.
       if (isMoveTarget) {
         const ring = this.add
@@ -141,36 +170,93 @@ export class WorldScene extends Phaser.Scene {
 
       // Маркер события (сервер отдаёт только visible): спрайт слота из
       // темы (GH #2), при его отсутствии — жёлтый круг как раньше.
+      // GH #3: «опасные» события (бой/данж/пещера) пульсируют.
       if (hex.event) {
         const slot = EVENT_SPRITE_SLOT[hex.event.kind];
         const sprite = slot ? addSlotImage(this, slot, x, y - 2) : null;
         if (sprite) {
           this.markerLayer!.add(sprite);
+          if (PULSING_EVENTS.has(hex.event.kind)) this.addPulse(sprite);
         } else {
           const marker = this.add
             .circle(x, y, 5, 0xffd75e)
             .setStrokeStyle(1, 0x101418);
           this.markerLayer!.add(marker);
+          if (PULSING_EVENTS.has(hex.event.kind)) this.addPulse(marker);
         }
       }
     }
 
-    // Маркер игрока: спрайт героя темы, иначе белый круг с обводкой.
+    // Маркер игрока — персистентный: ходит твином между гексами (GH #3).
     const p = hexToPixel(view.playerPosition.q, view.playerPosition.r);
-    const hero = addSlotImage(this, "hero", p.x, p.y - 2);
-    if (hero) {
-      this.markerLayer!.add(hero);
-      const halo = this.add.circle(p.x, p.y, 10).setStrokeStyle(2, 0x2f81f7, 0.9);
-      this.markerLayer!.add(halo);
-    } else {
-      const player = this.add.circle(p.x, p.y, 7, 0xffffff).setStrokeStyle(2, 0x2f81f7);
-      this.markerLayer!.add(player);
-    }
+    this.updateHeroMarker(p.x, p.y, worldChanged);
 
     // Центрируем камеру на игроке при первом рендере.
     if (!this.centeredOnPlayer) {
       this.centeredOnPlayer = true;
       this.cameras.main.centerOn(p.x, p.y);
+    }
+  }
+
+  /** Пульс маркера «агро»-события (GH #3): дыхание масштабом. */
+  private addPulse(target: Phaser.GameObjects.GameObject & { scale: number }): void {
+    this.tweens.add({
+      targets: target,
+      scale: target.scale * 1.12,
+      duration: 650,
+      ease: "Sine.easeInOut",
+      yoyo: true,
+      repeat: -1,
+    });
+  }
+
+  /** Создаёт или двигает маркер героя; при worldChanged — без твина. */
+  private updateHeroMarker(x: number, y: number, jump: boolean): void {
+    const heroImg = getContentSprite("hero");
+    if (heroImg) {
+      const key = spriteTextureKey("hero");
+      if (!this.textures.exists(key)) this.textures.addImage(key, heroImg);
+      if (!(this.heroMarker instanceof Phaser.GameObjects.Image)) {
+        // Первое создание или замена фолбэк-круга на спрайт.
+        this.heroMarker?.destroy();
+        this.heroHalo?.destroy();
+        this.heroMarker = this.add.image(x, y - 2, key).setScale(SPRITE_SCALE);
+        this.heroHalo = this.add.circle(x, y, 10).setStrokeStyle(2, 0x2f81f7, 0.9);
+        return;
+      }
+      this.moveHero(x, y, jump);
+      return;
+    }
+    // Фолбэк: спрайт не загрузился — белый круг с обводкой.
+    if (!this.heroMarker || this.heroMarker instanceof Phaser.GameObjects.Image) {
+      this.heroMarker?.destroy();
+      this.heroHalo?.destroy();
+      this.heroHalo = null;
+      this.heroMarker = this.add.circle(x, y, 7, 0xffffff).setStrokeStyle(2, 0x2f81f7);
+      return;
+    }
+    this.moveHero(x, y, jump);
+  }
+
+  /** Ход героя: твин к новому гексу; jump (смена мира) — мгновенно. */
+  private moveHero(x: number, y: number, jump: boolean): void {
+    const marker = this.heroMarker!;
+    const markerY = this.heroHalo ? y - 2 : y;
+    this.tweens.killTweensOf(this.heroHalo ? [marker, this.heroHalo] : [marker]);
+    if (jump) {
+      marker.setPosition(x, markerY);
+      this.heroHalo?.setPosition(x, y);
+      return;
+    }
+    this.tweens.add({
+      targets: marker,
+      x,
+      y: markerY,
+      duration: HERO_MOVE_MS,
+      ease: "Sine.easeInOut",
+    });
+    if (this.heroHalo) {
+      this.tweens.add({ targets: this.heroHalo, x, y, duration: HERO_MOVE_MS, ease: "Sine.easeInOut" });
     }
   }
 

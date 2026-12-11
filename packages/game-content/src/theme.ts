@@ -19,14 +19,50 @@ export const TileStyleSchema = z.object({
 });
 export type TileStyle = z.infer<typeof TileStyleSchema>;
 
+/**
+ * Слоты спрайтов (GH #2): фиксированные роли, которые клиент умеет
+ * подменять из пакета. Набор частичный — незаданные слоты рисуются
+ * полигонным фолбэком как раньше.
+ */
+export const SPRITE_SLOTS = [
+  "hero",
+  "enemy-t1",
+  "enemy-t2",
+  "enemy-t3",
+  "dungeon",
+  "treasure",
+  "chest",
+  "quest",
+] as const;
+export const SpriteSlotSchema = z.enum(SPRITE_SLOTS);
+export type SpriteSlot = z.infer<typeof SpriteSlotSchema>;
+
+/** Описание спрайта: встроенный SVG или ссылка на растровый файл. */
+export const SpriteDefSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("svg"), svg: z.string().min(1) }),
+  z.object({ type: z.literal("image"), src: z.string().min(1) }),
+]);
+export type SpriteDef = z.infer<typeof SpriteDefSchema>;
+
+/** Мапа слот → описание спрайта (частичная — только заданные слоты). */
+export const SpriteMapSchema = z.record(SpriteSlotSchema, SpriteDefSchema);
+export type SpriteMap = z.infer<typeof SpriteMapSchema>;
+
 export const ThemePackSchema = z.object({
   tiles: z.record(TerrainSchema, TileStyleSchema),
   enemyNames: z.array(z.string().min(1)).min(3),
   playerName: z.string().min(1),
   /** Словарь UI-строк: ключ "экран.элемент", значение — текст. */
   ui: z.record(z.string().min(1), z.string()),
+  /** Спрайтовые слоты (GH #2); без поля — весь визуал полигонный. */
+  sprites: SpriteMapSchema.optional(),
 });
 export type ThemePack = z.infer<typeof ThemePackSchema>;
+
+/** Спрайт слота из темы; undefined — рисовать фолбэк. */
+export function themeSprite(theme: ThemePack, slot: SpriteSlot): SpriteDef | undefined {
+  return theme.sprites?.[slot];
+}
 
 /** Ключи словаря, которые engine и клиент обязаны найти в теме. */
 export const REQUIRED_UI_KEYS = [

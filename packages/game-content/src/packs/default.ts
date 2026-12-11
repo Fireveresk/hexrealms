@@ -44,6 +44,19 @@ export const defaultTheme: ThemePack = {
     "battle.result.defeat": "Поражение…",
     "battle.result.retreat": "Вы отступили",
   },
+  // Спрайтовые слоты (GH #2): CC0 16x16 (Angais Pixel Art Atlas, см.
+  // CREDITS.txt в каталоге спрайтов веб-клиента). Файлы раздаёт
+  // веб-клиент из public/, поэтому src — относительно его корня.
+  sprites: {
+    hero: { type: "image", src: "/sprites/classic/hero.png" },
+    "enemy-t1": { type: "image", src: "/sprites/classic/enemy-t1.png" },
+    "enemy-t2": { type: "image", src: "/sprites/classic/enemy-t2.png" },
+    "enemy-t3": { type: "image", src: "/sprites/classic/enemy-t3.png" },
+    dungeon: { type: "image", src: "/sprites/classic/dungeon.png" },
+    treasure: { type: "image", src: "/sprites/classic/treasure.png" },
+    chest: { type: "image", src: "/sprites/classic/chest.png" },
+    quest: { type: "image", src: "/sprites/classic/quest.png" },
+  },
 };
 
 /** Манифест дефолтного пака; хеши считаются от фактических данных. */
@@ -58,6 +71,7 @@ export function defaultManifest(): ContentPackManifest {
       { id: "enemy-names", kind: "enemy-name", hash: hashContent(defaultTheme.enemyNames) },
       { id: "player-name", kind: "enemy-name", hash: hashContent(defaultTheme.playerName) },
       { id: "ui", kind: "ui-string", hash: hashContent(defaultTheme.ui) },
+      { id: "sprites", kind: "sprite-map", hash: hashContent(defaultTheme.sprites) },
     ],
   };
 }

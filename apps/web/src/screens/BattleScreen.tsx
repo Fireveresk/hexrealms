@@ -7,8 +7,25 @@
  */
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { PERKS, itemById, perkById } from "@hexrealms/game-domain";
+import { themeSprite, type SpriteSlot, type ThemePack } from "@hexrealms/game-content";
 import { gameStore, useGameStore } from "../game/store.js";
 import { theme } from "../content.js";
+
+/** Тир врага по maxHp (движок: 8 + tier*7 → 15/22/29) — для слота спрайта. */
+function enemySlot(maxHp: number): SpriteSlot {
+  const tier = Math.min(3, Math.max(1, Math.round((maxHp - 8) / 7)));
+  return (`enemy-t${tier}`) as SpriteSlot;
+}
+
+/** Аватар актёра: спрайт слота из темы (GH #2); без слота — null. */
+function actorAvatarSrc(
+  themePack: ThemePack,
+  side: "player" | "enemy",
+  maxHp: number,
+): string | null {
+  const def = themeSprite(themePack, side === "player" ? "hero" : enemySlot(maxHp));
+  return def?.type === "image" ? def.src : null;
+}
 
 // Подписи состояний и исходов — из словаря активного пака (issue 3).
 const STATE_LABELS: Record<string, string> = {
@@ -131,7 +148,17 @@ export function BattleScreen() {
               data-testid={`actor-${actor.id}`}
             >
               <div className="flex justify-between text-sm">
-                <span>
+                <span className="flex items-center gap-2">
+                  {actorAvatarSrc(theme, actor.side, actor.maxHp) && (
+                    <img
+                      src={actorAvatarSrc(theme, actor.side, actor.maxHp)!}
+                      alt=""
+                      width={28}
+                      height={28}
+                      className="pixel-art rounded border border-slate-700 bg-slate-900"
+                      data-testid={`avatar-${actor.id}`}
+                    />
+                  )}
                   {actor.name}
                   {actor.side === "player" ? " (вы)" : ""}
                 </span>

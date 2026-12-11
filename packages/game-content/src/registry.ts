@@ -52,6 +52,8 @@ export class ContentRegistry {
             "enemy-names": (data as ThemePack).enemyNames,
             "player-name": (data as ThemePack).playerName,
             ui: (data as ThemePack).ui,
+            // GH #2: sprite-map ассет валиден только если тема его определяет.
+            ...((data as ThemePack).sprites ? { sprites: (data as ThemePack).sprites } : {}),
           }
         : { tuning: data };
     for (const asset of manifest.assets) {

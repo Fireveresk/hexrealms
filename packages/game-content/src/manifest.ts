@@ -11,6 +11,7 @@ export const AssetKindSchema = z.enum([
   "enemy-name",
   "ui-string",
   "scenario-tuning",
+  "sprite-map",
 ]);
 export type AssetKind = z.infer<typeof AssetKindSchema>;
 

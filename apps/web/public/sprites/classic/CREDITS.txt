@@ -1,0 +1,25 @@
+HEXREALMS — default "classic" theme pack sprites
+=================================================
+
+All sprites in this directory are 16x16 pixel art from the
+Pixel Art Atlas by Angais, dedicated to the public domain under
+CC0 1.0 Universal (public domain dedication).
+
+Source:  https://huggingface.co/datasets/Angais/pixel-art-atlas-1.4m
+License: https://creativecommons.org/publicdomain/zero/1.0/
+         (SPDX-License-Identifier: CC0-1.0; verified via
+         series-ai/jam-ready-assets mirror, License.txt)
+
+Mapping (atlas subject -> slot):
+  armored_knight  -> hero.png
+  goblin          -> enemy-t1.png
+  orc             -> enemy-t2.png
+  troll           -> enemy-t3.png
+  dungeon_door    -> dungeon.png
+  treasure_pile   -> treasure.png
+  treasure_chest  -> chest.png
+  flag_map_marker -> quest.png
+
+No modifications beyond lossless PNG re-packaging.
+Attribution is not required by the license; this file is kept
+for provenance.

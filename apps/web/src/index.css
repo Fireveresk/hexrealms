@@ -95,3 +95,8 @@ body {
 .fx-pop {
   animation: fx-pop 0.5s ease-out;
 }
+
+/* Пиксель-арт спрайты темы (GH #2): без сглаживания при масштабировании. */
+.pixel-art {
+  image-rendering: pixelated;
+}

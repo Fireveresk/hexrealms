@@ -60,6 +60,33 @@ describe("модуль: схемы контента", () => {
     expect(() => ScenarioTuningSchema.parse({ unknownKnob: 1 })).toThrow();
     expect(() => ScenarioTuningSchema.parse({ enemyTierBias: 5 })).toThrow();
   });
+
+  it("спрайт-мапа (GH #2): дефолтный пак валидируется, частичная мапа — тоже", () => {
+    expect(() => parseThemePack(defaultTheme)).not.toThrow();
+    expect(defaultTheme.sprites?.hero).toEqual({
+      type: "image",
+      src: "/sprites/classic/hero.png",
+    });
+
+    // Тема без спрайтов — валидна (полигонный фолбэк).
+    const noSprites = { ...defaultTheme } as ThemePack;
+    delete noSprites.sprites;
+    expect(() => parseThemePack(noSprites)).not.toThrow();
+
+    // Неизвестный слот / битый def — отказ.
+    expect(() =>
+      parseThemePack({ ...defaultTheme, sprites: { bogus: { type: "image", src: "x.png" } } }),
+    ).toThrow();
+    expect(() =>
+      parseThemePack({ ...defaultTheme, sprites: { hero: { type: "image" } } }),
+    ).toThrow();
+    expect(() =>
+      parseThemePack({
+        ...defaultTheme,
+        sprites: { hero: { type: "svg", svg: "<svg/>" }, chest: { type: "image", src: "c.png" } },
+      }),
+    ).not.toThrow();
+  });
 });
 
 describe("реестр: регистрация и подмена по packId", () => {
@@ -124,6 +151,28 @@ describe("реестр: регистрация и подмена по packId", (
 
     // Миры по-прежнему создаются одинаково — домен не знает о паках.
     expect(registry.getTheme(DEFAULT_PACK_ID).playerName).not.toBe(registry.getTheme("dark").playerName);
+  });
+
+  it("sprite-map ассет: хеш сверяется, при отсутствии мапы в теме — отказ", () => {
+    // Дефолтный пак регистрируется с sprite-map ассетом.
+    const registry = createDefaultRegistry();
+    const manifest = registry.get(DEFAULT_PACK_ID).manifest;
+    expect(manifest.assets.some((a) => a.id === "sprites" && a.kind === "sprite-map")).toBe(true);
+
+    // Манифест со sprite-map ассетом, но тема без мапы — отказ.
+    const registry2 = new ContentRegistry();
+    const manifestNoSprites = defaultManifest();
+    const themeNoSprites = { ...defaultTheme } as ThemePack;
+    delete themeNoSprites.sprites;
+    expect(() => registry2.register(manifestNoSprites, themeNoSprites)).toThrow(/sprites/);
+
+    // Битый хеш мапы — отказ.
+    const registry3 = new ContentRegistry();
+    const badSpriteHash = defaultManifest();
+    badSpriteHash.assets = badSpriteHash.assets.map((a) =>
+      a.id === "sprites" ? { ...a, hash: "00000000" } : a,
+    );
+    expect(() => registry3.register(badSpriteHash, defaultTheme)).toThrow(/хеш/);
   });
 
   it("неизвестный packId и несоответствие типа — ошибки", () => {

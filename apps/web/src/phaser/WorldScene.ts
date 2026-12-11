@@ -5,10 +5,11 @@
  */
 import Phaser from "phaser";
 import { hexKey, type Terrain } from "@hexrealms/game-domain";
-import type { WorldView } from "@hexrealms/game-contracts";
-import { hexToInt } from "@hexrealms/game-content";
+import type { WorldEventKind, WorldView } from "@hexrealms/game-contracts";
+import { hexToInt, type SpriteSlot } from "@hexrealms/game-content";
 import { legalMoveTargets } from "../game/moves.js";
 import { theme } from "../content.js";
+import { getContentSprite, spriteTextureKey } from "../content-sprites.js";
 
 // Стили тайлов — из активного контент-пака (issue 3).
 const TERRAIN_COLORS = Object.fromEntries(
@@ -17,6 +18,33 @@ const TERRAIN_COLORS = Object.fromEntries(
 
 const HEX_SIZE = 22; // внешний радиус pointy-top
 const SQRT3 = Math.sqrt(3);
+
+/** Маркеры событий → слоты спрайтов темы (GH #2). Бой без слота:
+ *  остаётся жёлтым кругом (враг не «стоит» на карте). */
+const EVENT_SPRITE_SLOT: Partial<Record<WorldEventKind, SpriteSlot>> = {
+  dungeon: "dungeon",
+  cave: "dungeon",
+  treasure: "treasure",
+  chest: "chest",
+  quest: "quest",
+};
+
+/** Масштаб 16px-спрайта внутри гекса (HEX_SIZE 22). */
+const SPRITE_SCALE = 1.6;
+
+/** Спрайт слота как Phaser-объект; null — рисовать полигонный фолбэк. */
+function addSlotImage(
+  scene: Phaser.Scene,
+  slot: SpriteSlot,
+  x: number,
+  y: number,
+): Phaser.GameObjects.Image | null {
+  const img = getContentSprite(slot);
+  if (!img) return null;
+  const key = spriteTextureKey(slot);
+  if (!scene.textures.exists(key)) scene.textures.addImage(key, img);
+  return scene.add.image(x, y, key).setScale(SPRITE_SCALE);
+}
 
 /** Пиксельные координаты центра гекса (pointy-top layout). */
 function hexToPixel(q: number, r: number): { x: number; y: number } {
@@ -111,19 +139,33 @@ export class WorldScene extends Phaser.Scene {
         this.markerLayer!.add(ring);
       }
 
-      // Маркер события (сервер отдаёт только visible).
+      // Маркер события (сервер отдаёт только visible): спрайт слота из
+      // темы (GH #2), при его отсутствии — жёлтый круг как раньше.
       if (hex.event) {
-        const marker = this.add
-          .circle(x, y, 5, 0xffd75e)
-          .setStrokeStyle(1, 0x101418);
-        this.markerLayer!.add(marker);
+        const slot = EVENT_SPRITE_SLOT[hex.event.kind];
+        const sprite = slot ? addSlotImage(this, slot, x, y - 2) : null;
+        if (sprite) {
+          this.markerLayer!.add(sprite);
+        } else {
+          const marker = this.add
+            .circle(x, y, 5, 0xffd75e)
+            .setStrokeStyle(1, 0x101418);
+          this.markerLayer!.add(marker);
+        }
       }
     }
 
-    // Маркер игрока.
+    // Маркер игрока: спрайт героя темы, иначе белый круг с обводкой.
     const p = hexToPixel(view.playerPosition.q, view.playerPosition.r);
-    const player = this.add.circle(p.x, p.y, 7, 0xffffff).setStrokeStyle(2, 0x2f81f7);
-    this.markerLayer!.add(player);
+    const hero = addSlotImage(this, "hero", p.x, p.y - 2);
+    if (hero) {
+      this.markerLayer!.add(hero);
+      const halo = this.add.circle(p.x, p.y, 10).setStrokeStyle(2, 0x2f81f7, 0.9);
+      this.markerLayer!.add(halo);
+    } else {
+      const player = this.add.circle(p.x, p.y, 7, 0xffffff).setStrokeStyle(2, 0x2f81f7);
+      this.markerLayer!.add(player);
+    }
 
     // Центрируем камеру на игроке при первом рендере.
     if (!this.centeredOnPlayer) {

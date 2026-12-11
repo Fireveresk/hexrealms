@@ -134,8 +134,13 @@ describe("данж-противники (issue 6)", () => {
     }
 
     // Идём на гекс моба — немедленный бой (CombatStarted в ответе MoveTo).
-    const combatStart = await walkInDungeon(ctx, map, mobPos);
-    expect(combatStart.events.some((e) => e.type === "CombatStarted")).toBe(true);
+    // Флак-фикс: контакт мог начаться ещё на шаге r1 (игрок наступил на
+    // моба или моб дошёл до игрока патрулем) — тогда путь к mobPos пуст
+    // (моб уже на игроке) и довходить нечего.
+    if (!r1.events.some((e) => e.type === "CombatStarted")) {
+      const combatStart = await walkInDungeon(ctx, map, mobPos);
+      expect(combatStart.events.some((e) => e.type === "CombatStarted")).toBe(true);
+    }
     // Моб стоит на игроке — значит контакт был.
     expect(run.mobPositions.get(mob.id)).toEqual(run.playerPosition);
   });

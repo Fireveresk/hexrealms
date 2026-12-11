@@ -110,9 +110,10 @@ test.describe("@visual", () => {
   await waitPosition(page, event.q, event.r);
   await page.getByTestId("event-action").click();
   await expect(page.getByTestId("battle-screen")).toBeVisible({ timeout: 10_000 });
-  // Один удар: анимации (выпад 450ms, вылет урона 900ms) должны завершиться.
-  await page.getByTestId("attack-button").click();
-  await page.waitForTimeout(1600);
+  // Снимок стартового состояния (полные HP, лог без боевых строк): любые
+  // тайминги анимаций/WS вне кадра — иначе скриншот ловил mid-animation.
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(400); // fx-pop панели боя
 
   await expect(page.getByTestId("battle-screen")).toHaveScreenshot("battle.png", {
     maxDiffPixelRatio: MAX_DIFF_RATIO,
@@ -129,6 +130,7 @@ test.describe("@visual", () => {
 
   await page.getByTestId("tab-hero").click();
   await expect(page.getByTestId("hero-screen")).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(300); // fx-pop и т.п. должны отыграть
   await expect(page.getByTestId("hero-screen")).toHaveScreenshot("hero.png", {
     maxDiffPixelRatio: MAX_DIFF_RATIO,

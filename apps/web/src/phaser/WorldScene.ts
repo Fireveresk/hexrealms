@@ -310,16 +310,22 @@ export class WorldScene extends Phaser.Scene {
       (_p: Phaser.Input.Pointer, obj: Phaser.GameObjects.Polygon) => {
         const q = obj.getData("q") as number;
         const r = obj.getData("r") as number;
+        if (obj.getData("moveTarget") === true) {
+          // Ход: кольцо выбора не рисуем — иначе белый круг остаётся
+          // на гексе, с которого герой уже ушёл.
+          if (this.selectedRing) {
+            this.selectedRing.destroy();
+            this.selectedRing = null;
+          }
+          this.eventsRef.onHexMove?.({ q, r });
+          return;
+        }
         if (this.selectedRing) this.selectedRing.destroy();
         this.selectedRing = this.add
           .circle(obj.x, obj.y, HEX_SIZE - 2)
           .setOrigin(0, 0)
           .setStrokeStyle(2, 0xffffff, 0.9)
           .setFillStyle();
-        if (obj.getData("moveTarget") === true) {
-          this.eventsRef.onHexMove?.({ q, r });
-          return;
-        }
         this.eventsRef.onHexSelect?.({
           q,
           r,

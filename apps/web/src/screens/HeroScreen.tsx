@@ -13,6 +13,7 @@ import {
   type EquipSlot,
 } from "@hexrealms/game-domain";
 import { gameStore, useGameStore } from "../game/store.js";
+import { playerAvatarLayers } from "../game/avatar.js";
 import { theme } from "../content.js";
 
 const SLOT_ORDER: EquipSlot[] = ["weapon", "armor", "accessory"];
@@ -51,9 +52,33 @@ export function HeroScreen() {
       data-testid="hero-screen"
     >
       <section data-testid="hero-stats">
-        <p className="text-base font-semibold">
-          {theme.playerName} · ур. {level}
-        </p>
+        <div className="flex items-center gap-3">
+          {/* Аватар героя со слоями экипировки (правка приёмки MVP). */}
+          {(() => {
+            const layers = playerAvatarLayers(theme, view.inventory.equipment);
+            if (!layers) return null;
+            return (
+              <span
+                className="relative inline-block h-20 w-20 shrink-0 overflow-hidden rounded-lg border border-slate-700 bg-slate-900"
+                data-testid="hero-avatar"
+              >
+                {layers.map((src) => (
+                  <img
+                    key={src}
+                    src={src}
+                    alt=""
+                    width={80}
+                    height={80}
+                    className="pixel-art absolute inset-0"
+                  />
+                ))}
+              </span>
+            );
+          })()}
+          <div>
+            <p className="text-base font-semibold">
+              {theme.playerName} · ур. {level}
+            </p>
         <p className="text-xs text-slate-400">
           ◈ {view.gold} · XP {view.experience} (до ур. {level + 1}: {level * 100 + 100 - view.experience})
         </p>
@@ -65,25 +90,39 @@ export function HeroScreen() {
             </div>
           ))}
         </div>
+          </div>
+        </div>
       </section>
 
       <section data-testid="hero-perks">
-        <p className="font-semibold mb-1">Усиления</p>
-        {view.hero.perks.length === 0 ? (
-          <p className="text-xs text-slate-500">нет — выбор откроется при левел-апе</p>
-        ) : (
-          <ul className="flex flex-col gap-1">
-            {view.hero.perks.map((id) => {
-              const perk = perkById(id);
-              return (
-                <li key={id} className="rounded bg-slate-900/70 border border-slate-800 px-2 py-1 text-xs">
-                  <span className="font-medium">{perk?.name ?? id}</span>
-                  <span className="text-slate-400"> — {perk?.description ?? ""}</span>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+        <p className="font-semibold mb-1">Ветка прокачки</p>
+        <ul className="flex flex-col gap-1">
+          {PERKS.map((perk) => {
+            const owned = view.hero.perks.includes(perk.id);
+            const canPick = view.hero.pendingPerkChoice && !owned;
+            return (
+              <li
+                key={perk.id}
+                className={`rounded border px-2 py-1.5 text-xs ${
+                  owned
+                    ? "bg-emerald-950/60 border-emerald-800"
+                    : canPick
+                      ? "bg-violet-950/50 border-violet-700"
+                      : "bg-slate-900/70 border-slate-800 opacity-60"
+                }`}
+                data-testid={`perk-node-${perk.id}`}
+              >
+                <span className="font-medium">{owned ? "✓ " : ""}{perk.name}</span>
+                <span className="text-slate-400"> — {perk.description}</span>
+                {!owned && (
+                  <span className="block text-[10px] text-slate-500">
+                    {canPick ? "можно выбрать при следующем левел-апе" : "откроется при левел-апе"}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
       </section>
 
       <section data-testid="hero-equipment">
@@ -93,15 +132,19 @@ export function HeroScreen() {
             const id = view.inventory.equipment[slot];
             const item = id ? itemById(id) : undefined;
             return (
-              <div
+              <button
                 key={slot}
-                className="flex items-center justify-between rounded bg-slate-900/70 border border-slate-800 px-2 py-1 text-xs"
+                type="button"
+                disabled={!item}
+                onClick={() => id && void gameStore.unequipItem(id)}
+                className="flex items-center justify-between rounded bg-slate-900/70 border border-slate-800 px-2 py-1 text-xs active:bg-slate-800 disabled:opacity-60"
+                data-testid={`hero-slot-${slot}`}
               >
                 <span className="text-slate-400">{SLOT_LABELS[slot]}</span>
                 <span className={item ? "text-amber-300" : "text-slate-600"}>
-                  {item ? item.name : "— пусто —"}
+                  {item ? `${item.name} · снять` : "— пусто —"}
                 </span>
-              </div>
+              </button>
             );
           })}
         </div>
@@ -121,14 +164,16 @@ export function HeroScreen() {
                 <button
                   key={id}
                   type="button"
-                  disabled={equipped}
-                  onClick={() => void gameStore.equipItem(id)}
-                  className="flex items-center justify-between rounded bg-slate-900/70 border border-slate-800 px-2 py-1.5 text-left text-xs active:bg-slate-800 disabled:opacity-50"
+                  onClick={() =>
+                    void (equipped ? gameStore.unequipItem(id) : gameStore.equipItem(id))
+                  }
+                  className="flex items-center justify-between rounded bg-slate-900/70 border border-slate-800 px-2 py-1.5 text-left text-xs active:bg-slate-800"
                   data-testid={`hero-item-${id}`}
                 >
                   <span>
                     {equipped ? "✓ " : ""}
                     {item.name}
+                    {equipped ? " · снять" : ""}
                   </span>
                   <span className="text-slate-500">{SLOT_LABELS[item.slot]}</span>
                 </button>

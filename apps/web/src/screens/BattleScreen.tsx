@@ -9,6 +9,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { PERKS, itemById, perkById } from "@hexrealms/game-domain";
 import { themeSprite, type SpriteSlot, type ThemePack } from "@hexrealms/game-content";
 import { gameStore, useGameStore } from "../game/store.js";
+import { playerAvatarLayers } from "../game/avatar.js";
 import { theme } from "../content.js";
 import { playSound } from "../audio.js";
 
@@ -26,24 +27,6 @@ function actorAvatarSrc(
 ): string | null {
   const def = themeSprite(themePack, side === "player" ? "hero" : enemySlot(maxHp));
   return def?.type === "image" ? def.src : null;
-}
-
-/**
- * Слои аватара игрока (правка приёмки MVP): базовое тело + оверлей
- * экипировки. Без оружия — камень, с оружием — меч; броня надевается
- * поверх торса. Слои 16x16, наложенные пиксель в пиксель.
- */
-function playerAvatarLayers(
-  themePack: ThemePack,
-  equipment: { weapon: string | null; armor: string | null },
-): string[] | null {
-  const base = actorAvatarSrc(themePack, "player", 0);
-  if (!base) return null;
-  const dir = base.slice(0, base.lastIndexOf("/") + 1);
-  const layers = [base];
-  layers.push(dir + (equipment.weapon ? "hero-weapon-sword.png" : "hero-weapon-stone.png"));
-  if (equipment.armor) layers.push(dir + "hero-armor.png");
-  return layers;
 }
 
 // Подписи состояний и исходов — из словаря активного пака (issue 3).

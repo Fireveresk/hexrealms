@@ -22,6 +22,9 @@ import { API, bootClient as bootClientBase, register, type Player } from "./help
 
 test.use({ viewport: { width: 1280, height: 720 } });
 
+// Тег @visual: e2e-prod джоба прогоняет спеки с --grep-invert "@visual",
+// джоба visual-regression — только их (--grep "@visual").
+
 /** Допустимая доля расходящихся пикселей (пульс маркеров, субпиксельный текст). */
 const MAX_DIFF_RATIO = 0.03;
 
@@ -80,7 +83,8 @@ async function waitPosition(page: Page, q: number, r: number): Promise<void> {
   await expect(page.getByTestId("hud-position")).toHaveText(`[${q}, ${r}]`);
 }
 
-test("визуал: карта мира (canvas Phaser)", async ({ page, request }) => {
+test.describe("@visual", () => {
+  test("карта мира (canvas Phaser)", async ({ page, request }) => {
   const player = await register(request, "visual-map");
   const seed = "visual-map-0";
   const map = generateWorld(seed, { size: "small" });
@@ -95,7 +99,7 @@ test("визуал: карта мира (canvas Phaser)", async ({ page, request
   await expect(canvas).toHaveScreenshot("map.png", { maxDiffPixelRatio: MAX_DIFF_RATIO });
 });
 
-test("визуал: экран боя", async ({ page, request }) => {
+  test("экран боя", async ({ page, request }) => {
   const player = await register(request, "visual-battle");
   const { seed, map, event } = seedWithEvent("battle", "visual-battle", 3);
   const worldId = await createWorld(request, player, seed);
@@ -115,7 +119,7 @@ test("визуал: экран боя", async ({ page, request }) => {
   });
 });
 
-test("визуал: экран героя (статы и инвентарь)", async ({ page, request }) => {
+  test("экран героя (статы и инвентарь)", async ({ page, request }) => {
   const player = await register(request, "visual-hero");
   const seed = "visual-hero-0";
   const map = generateWorld(seed, { size: "small" });
@@ -129,4 +133,5 @@ test("визуал: экран героя (статы и инвентарь)", a
   await expect(page.getByTestId("hero-screen")).toHaveScreenshot("hero.png", {
     maxDiffPixelRatio: MAX_DIFF_RATIO,
   });
+});
 });

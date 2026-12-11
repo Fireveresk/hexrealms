@@ -160,8 +160,10 @@ jobs:
         if: failure()
         run: docker compose --profile prod logs --no-color
 
+      # Визуальная регрессия — отдельной джобой (visual-regression, тег
+      # @visual); здесь только приёмка, чтобы снапшоты не мешали 16/16.
       - name: Playwright e2e против http://localhost:8080
-        run: pnpm --filter @hexrealms/web exec playwright install --with-deps chromium && pnpm --filter @hexrealms/web exec playwright test
+        run: pnpm --filter @hexrealms/web exec playwright install --with-deps chromium && pnpm --filter @hexrealms/web exec playwright test --grep-invert "@visual"
 
       - name: Остановить стек
         if: always()
@@ -214,11 +216,11 @@ jobs:
       - name: Playwright visual (сравнение или --update-snapshots)
         run: |
           pnpm --filter @hexrealms/web exec playwright install --with-deps chromium
-          BASELINES=$(ls apps/web/e2e/visual.spec.ts-snapshots/*-chromium-linux.png 2>/dev/null | wc -l)
+          BASELINES=$(ls apps/web/e2e/visual.spec.ts-snapshots/*-linux.png 2>/dev/null | wc -l)
           if [ "$UPDATE_SNAPSHOTS" = "true" ] || [ "$BASELINES" -ne 3 ]; then
-            pnpm --filter @hexrealms/web exec playwright test e2e/visual.spec.ts --update-snapshots
+            pnpm --filter @hexrealms/web exec playwright test e2e/visual.spec.ts --grep "@visual" --update-snapshots
           else
-            pnpm --filter @hexrealms/web exec playwright test e2e/visual.spec.ts
+            pnpm --filter @hexrealms/web exec playwright test e2e/visual.spec.ts --grep "@visual"
           fi
 
       - name: Остановить стек

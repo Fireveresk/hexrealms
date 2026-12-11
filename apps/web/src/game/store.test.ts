@@ -69,6 +69,23 @@ class FakeApi implements GameApi {
   failViewOnce = false;
   created: string[] = [];
   combatView: CombatView | null = null;
+  loggedIn: Array<{ email: string; password: string }> = [];
+  registered: Array<{ email: string; password: string }> = [];
+  worldList: import("../api/client.js").WorldSummary[] = [];
+
+  async register(email: string, password: string) {
+    this.registered.push({ email, password });
+    return { playerId: "p-1", token: `token-${email}` };
+  }
+
+  async login(email: string, password: string) {
+    this.loggedIn.push({ email, password });
+    return { playerId: "p-1", token: `token-${email}` };
+  }
+
+  async listWorlds() {
+    return this.worldList;
+  }
 
   async createWorld(seed: string) {
     this.created.push(seed);
@@ -131,6 +148,8 @@ describe("game store", () => {
 
   beforeEach(() => {
     fakeStorage();
+    // Токен есть — init идёт по игровому пути (issue #7).
+    localStorage.setItem("hexrealms.token", "test-token");
     api = new FakeApi();
     api.views.set(WORLD_ID, makeView());
     store = createGameStore({ api });
@@ -360,5 +379,57 @@ describe("combatFx: эффекты боя для анимаций (GH #1)", () =
     });
     expect(store.getSnapshot().combatFx).toBeNull();
     expect(store.getSnapshot().lastCombatRewards).toEqual({ gold: 10, experience: 9 });
+  });
+
+  it("issue #7: без токена init показывает экран входа", async () => {
+    localStorage.removeItem("hexrealms.token");
+    const fresh = createGameStore({ api });
+    await fresh.init();
+    expect(fresh.getSnapshot().screen).toBe("auth");
+    expect(fresh.getSnapshot().status).toBe("ready");
+    expect(api.created).toHaveLength(0);
+  });
+
+  it("issue #7: login сохраняет токен и открывает меню", async () => {
+    localStorage.removeItem("hexrealms.token");
+    await store.login("boss@hexrealms.local", "пароль");
+    expect(api.loggedIn).toEqual([{ email: "boss@hexrealms.local", password: "пароль" }]);
+    expect(localStorage.getItem("hexrealms.token")).toBe("token-boss@hexrealms.local");
+    expect(store.getSnapshot().screen).toBe("menu");
+  });
+
+  it("issue #7: register сохраняет токен и открывает меню", async () => {
+    localStorage.removeItem("hexrealms.token");
+    await store.register("new@hexrealms.local", "пароль");
+    expect(api.registered).toHaveLength(1);
+    expect(localStorage.getItem("hexrealms.token")).toBe("token-new@hexrealms.local");
+    expect(store.getSnapshot().screen).toBe("menu");
+  });
+
+  it("issue #7: selectMode('single') открывает список миров, прочие — заметку", async () => {
+    await store.init();
+    store.showMenu();
+    store.selectMode("network");
+    expect(store.getSnapshot().notice).toContain("PvP");
+    store.selectMode("single");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(store.getSnapshot().screen).toBe("worlds");
+    expect(store.getSnapshot().worlds).toEqual([]);
+  });
+
+  it("issue #7: selectWorld сохраняет мир и подключает игру", async () => {
+    api.worldList = [{ worldId: WORLD_ID, ownerId: "p-1", seed: "s", size: "small" }];
+    await store.selectWorld(WORLD_ID);
+    expect(store.getSnapshot().screen).toBe("map");
+    expect(store.getSnapshot().worldId).toBe(WORLD_ID);
+    expect(localStorage.getItem("hexrealms.worldId")).toBe(WORLD_ID);
+  });
+
+  it("issue #7: logout сбрасывает токен и возвращает на экран входа", async () => {
+    await store.init();
+    store.logout();
+    expect(store.getSnapshot().screen).toBe("auth");
+    expect(localStorage.getItem("hexrealms.token")).toBeNull();
+    expect(localStorage.getItem("hexrealms.worldId")).toBeNull();
   });
 });

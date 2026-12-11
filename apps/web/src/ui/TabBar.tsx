@@ -16,9 +16,20 @@ export function TabBar() {
 
   return (
     <nav
-      className="grid grid-cols-3 border-t border-slate-800 bg-slate-950/90 pb-[env(safe-area-inset-bottom)]"
+      className="grid grid-cols-4 border-t border-slate-800 bg-slate-950/90 pb-[env(safe-area-inset-bottom)]"
       data-testid="tabbar"
     >
+      <button
+        type="button"
+        onClick={() => {
+          playSound("click");
+          gameStore.showMenu();
+        }}
+        className={`py-3 text-sm font-medium ${screen === "menu" ? "text-amber-300" : "text-slate-400"}`}
+        data-testid="tab-menu"
+      >
+        Меню
+      </button>
       {TABS.map((tab) => {
         const active = screen === tab.id;
         return (

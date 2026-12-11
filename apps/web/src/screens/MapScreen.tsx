@@ -74,7 +74,19 @@ export function MapScreen() {
       const snapshot = gameStore.getSnapshot().view;
       if (snapshot) scene.setView(snapshot);
     });
+    // Phaser Scale.RESIZE слушает resize окна, но не изменение размера
+    // родителя: HUD/таб-бар появляются после старта (issue #7), сжимая
+    // контейнер без window-resize. ResizeObserver догоняет размер канваса.
+    const container = containerRef.current;
+    const observer = new ResizeObserver(() => {
+      if (!gameRef.current || !container) return;
+      const w = container.clientWidth || window.innerWidth;
+      const h = container.clientHeight || window.innerHeight;
+      if (w > 0 && h > 0) gameRef.current.scale.setGameSize(w, h);
+    });
+    observer.observe(container);
     return () => {
+      observer.disconnect();
       game.destroy(true);
       gameRef.current = null;
     };

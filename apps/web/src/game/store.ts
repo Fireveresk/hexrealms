@@ -6,9 +6,9 @@
 import { useSyncExternalStore } from "react";
 import type { CombatView, DomainEvent, WorldView } from "@hexrealms/game-contracts";
 import type { CombatEffect } from "@hexrealms/game-domain";
-import { api as defaultApi, getSavedWorldId, saveWorldId, type GameApi } from "../api/client.js";
+import { api as defaultApi, getSavedWorldId, getToken, saveWorldId, setToken, type GameApi, type WorldSummary } from "../api/client.js";
 
-export type Screen = "map" | "battle" | "hero";
+export type Screen = "map" | "battle" | "hero" | "auth" | "menu" | "worlds";
 
 export interface GameState {
   status: "idle" | "loading" | "ready" | "error";
@@ -30,6 +30,10 @@ export interface GameState {
    * проигранного и перезапускал анимации.
    */
   combatFx: { combatId: string; logLength: number; effects: CombatEffect[] } | null;
+  /** Список миров игрока для экрана выбора (issue #7); null — не загружен. */
+  worlds: WorldSummary[] | null;
+  /** Заметка на экране меню (режимы в разработке). */
+  notice: string | null;
 }
 
 const initialState: GameState = {
@@ -44,6 +48,8 @@ const initialState: GameState = {
   inDungeon: false,
   lastCombatRewards: null,
   combatFx: null,
+  worlds: null,
+  notice: null,
 };
 
 export interface StoreDeps {
@@ -91,9 +97,14 @@ export function createGameStore({ api }: StoreDeps) {
   function connectEvents(): void {
     if (!state.worldId) return;
     if (ws) ws.close();
-    ws = new WebSocket(api.eventsUrl(state.worldId));
-    ws.onopen = () => set({ connected: true });
-    ws.onclose = () => {
+    const socket = new WebSocket(api.eventsUrl(state.worldId));
+    ws = socket;
+    socket.onopen = () => {
+      if (ws === socket) set({ connected: true });
+    };
+    socket.onclose = () => {
+      // Гвард гонки: close() старого сокета не должна обнулять новый.
+      if (ws !== socket) return;
       set({ connected: false });
       ws = null;
       if (state.worldId && reconnectTimer === null) {
@@ -155,6 +166,11 @@ export function createGameStore({ api }: StoreDeps) {
     /** Создать мир или возобновить сохранённый (критерий resume). */
     async init(): Promise<void> {
       if (state.status === "loading" || state.status === "ready") return;
+      // Без токена — на экран входа/регистрации (issue #7).
+      if (!getToken()) {
+        set({ status: "ready", screen: "auth", error: null });
+        return;
+      }
       set({ status: "loading", error: null });
       try {
         const saved = getSavedWorldId();
@@ -181,6 +197,108 @@ export function createGameStore({ api }: StoreDeps) {
 
     setScreen(screen: Screen): void {
       set({ screen });
+    },
+
+    /** Вход (issue #7): токен в storage, дальше — меню режимов. */
+    async login(email: string, password: string): Promise<void> {
+      try {
+        const result = await api.login(email, password);
+        setToken(result.token);
+        set({ status: "ready", screen: "menu", error: null, notice: null });
+      } catch (err) {
+        set({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    /** Регистрация (issue #7): серверный own-auth. */
+    async register(email: string, password: string): Promise<void> {
+      try {
+        const result = await api.register(email, password);
+        setToken(result.token);
+        set({ status: "ready", screen: "menu", error: null, notice: null });
+      } catch (err) {
+        set({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    /** Выйти из аккаунта: сброс токена, сохранённого мира и подключения. */
+    logout(): void {
+      setToken(null);
+      saveWorldId(null);
+      if (ws) {
+        ws.close();
+        ws = null;
+      }
+      set({
+        status: "ready",
+        screen: "auth",
+        worldId: null,
+        view: null,
+        combat: null,
+        worlds: null,
+        dungeonRunId: null,
+        inDungeon: false,
+        error: null,
+        notice: null,
+      });
+    },
+
+    /** Показать меню режимов. */
+    showMenu(): void {
+      set({ screen: "menu", notice: null });
+    },
+
+    /** Выбор режима: одиночный — к списку миров; прочие — заметка. */
+    selectMode(mode: "single" | "network" | "campaign"): void {
+      if (mode === "single") {
+        void this.openWorlds();
+        return;
+      }
+      set({
+        notice:
+          mode === "network"
+            ? "Сетевой режим появится в Sprint 4 — дружеский PvP (issue #8)."
+            : "Кампания появится в Sprint 4 (issue #12): цепочка миров с сюжетом.",
+      });
+    },
+
+    /** Загрузить список миров игрока и открыть экран выбора. */
+    async openWorlds(): Promise<void> {
+      try {
+        const worlds = await api.listWorlds();
+        set({ worlds, screen: "worlds", notice: null, error: null });
+      } catch (err) {
+        set({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    /** Войти в мир: сохранить как текущий, подключить ленту событий. */
+    async selectWorld(worldId: string): Promise<void> {
+      try {
+        applyView(await api.getView(worldId));
+        saveWorldId(worldId);
+        set({ worldId, status: "ready", screen: "map", error: null });
+        connectEvents();
+      } catch (err) {
+        set({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    /** Создать новый мир выбранного размера и сразу войти в него. */
+    async createWorldFlow(size: "small" | "medium" | "large"): Promise<void> {
+      try {
+        const seed = `web-${Math.random().toString(36).slice(2, 10)}`;
+        const { worldId } = await api.createWorld(seed, size);
+        await this.selectWorld(worldId);
+      } catch (err) {
+        set({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    /** Продолжить сохранённый мир (кнопка «Продолжить» в меню). */
+    async resumeSaved(): Promise<void> {
+      const saved = getSavedWorldId();
+      if (saved) await this.selectWorld(saved);
     },
 
     /** Публичная обработка доменного события (WS onmessage, fallback-polling). */

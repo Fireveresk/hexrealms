@@ -82,8 +82,25 @@ async function readError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, code, message);
 }
 
+/** Публичные поля аккаунта (own-auth, issue 23). */
+export interface AuthResult {
+  playerId: string;
+  token: string;
+}
+
+/** Краткая сводка мира из GET /v1/worlds/mine. */
+export interface WorldSummary {
+  worldId: string;
+  ownerId: string;
+  seed: string;
+  size: "small" | "medium" | "large";
+}
+
 /** Интерфейс для подмены в тестах. */
 export interface GameApi {
+  register(email: string, password: string): Promise<AuthResult>;
+  login(email: string, password: string): Promise<AuthResult>;
+  listWorlds(): Promise<WorldSummary[]>;
   createWorld(seed: string, size: "small" | "medium" | "large"): Promise<{ worldId: string }>;
   command(cmd: Command): Promise<DomainEvent[]>;
   getView(worldId: string): Promise<WorldView>;
@@ -92,6 +109,24 @@ export interface GameApi {
 }
 
 export const api: GameApi = {
+  async register(email, password) {
+    const res = await post("/v1/auth/register", { email, password });
+    if (!res.ok) throw await readError(res);
+    return (await res.json()) as AuthResult;
+  },
+
+  async login(email, password) {
+    const res = await post("/v1/auth/login", { email, password });
+    if (!res.ok) throw await readError(res);
+    return (await res.json()) as AuthResult;
+  },
+
+  async listWorlds() {
+    const res = await get("/v1/worlds/mine");
+    if (!res.ok) throw await readError(res);
+    return (await res.json()) as WorldSummary[];
+  },
+
   async createWorld(seed, size) {
     const res = await post("/v1/commands", { type: "CreateWorld", seed, size });
     if (!res.ok) throw await readError(res);

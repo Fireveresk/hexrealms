@@ -11,6 +11,9 @@ import { TabBar } from "./ui/TabBar.js";
 import { MapScreen } from "./screens/MapScreen.js";
 import { BattleScreen } from "./screens/BattleScreen.js";
 import { HeroScreen } from "./screens/HeroScreen.js";
+import { AuthScreen } from "./screens/AuthScreen.js";
+import { MenuScreen } from "./screens/MenuScreen.js";
+import { WorldsScreen } from "./screens/WorldsScreen.js";
 
 export function App() {
   const { screen, error, status } = useGameStore();
@@ -20,10 +23,20 @@ export function App() {
     return () => gameStore.dispose();
   }, []);
 
+  // До входа в игру (auth/menu/worlds) HUD и таб-бар не нужны (issue #7).
+  const inGame = screen === "map" || screen === "battle" || screen === "hero";
+
   return (
     <div className="app-shell">
-      <Hud />
-      <main className="flex-1 min-h-0 relative">
+      {inGame && <Hud />}
+      <main className="flex-1 min-h-0 relative overflow-hidden">
+        {!inGame && (
+          <div className="absolute inset-0 flex flex-col overflow-y-auto">
+            {screen === "auth" && <AuthScreen />}
+            {screen === "menu" && <MenuScreen />}
+            {screen === "worlds" && <WorldsScreen />}
+          </div>
+        )}
         <div
           className={`absolute inset-0 flex flex-col ${
             screen === "map" ? "" : "invisible pointer-events-none"
@@ -58,7 +71,7 @@ export function App() {
           </button>
         </div>
       )}
-      {status === "ready" && <TabBar />}
+      {status === "ready" && inGame && <TabBar />}
     </div>
   );
 }

@@ -160,17 +160,18 @@ jobs:
         if: failure()
         run: docker compose --profile prod logs --no-color
 
-      # Визуальная регрессия — отдельной джобой (visual-regression, тег
-      # @visual); здесь только приёмка, чтобы снапшоты не мешали 16/16.
+      # Визуальная регрессия и fps-бюджет — отдельной джобой (теги @visual,
+      # @perf); здесь только приёмка, чтобы снапшоты/замеры не мешали 16/16.
       - name: Playwright e2e против http://localhost:8080
-        run: pnpm --filter @hexrealms/web exec playwright install --with-deps chromium && pnpm --filter @hexrealms/web exec playwright test --grep-invert "@visual"
+        run: pnpm --filter @hexrealms/web exec playwright install --with-deps chromium && pnpm --filter @hexrealms/web exec playwright test --grep-invert "@visual|@perf"
 
       - name: Остановить стек
         if: always()
         run: docker compose --profile prod down -v
 
-  # Визуальная регрессия (GH #4): скриншоты карты/боя/героя против базлайнов
-  # в репо (e2e/visual.spec.ts-snapshots/). Базлайны — от ubuntu-раннера:
+  # Визуальная регрессия (GH #4) + fps-бюджет (GH #5): скриншоты карты/боя/
+  # героя против базлайнов в репо (e2e/visual.spec.ts-snapshots/) и замеры
+  # requestAnimationFrame (каждое окно ≥ 30 fps). Базлайны — от ubuntu-раннера:
   # обновляются вручную (workflow_dispatch, update_snapshots=true), снимки
   # забираются из артефакта и коммитятся. Расхождение > maxDiffPixelRatio
   # роняет джобу.
@@ -218,9 +219,9 @@ jobs:
           pnpm --filter @hexrealms/web exec playwright install --with-deps chromium
           BASELINES=$(ls apps/web/e2e/visual.spec.ts-snapshots/*-linux.png 2>/dev/null | wc -l)
           if [ "$UPDATE_SNAPSHOTS" = "true" ] || [ "$BASELINES" -ne 3 ]; then
-            pnpm --filter @hexrealms/web exec playwright test e2e/visual.spec.ts --grep "@visual" --update-snapshots
+            pnpm --filter @hexrealms/web exec playwright test e2e/visual.spec.ts --grep "@visual|@perf" --update-snapshots
           else
-            pnpm --filter @hexrealms/web exec playwright test e2e/visual.spec.ts --grep "@visual"
+            pnpm --filter @hexrealms/web exec playwright test e2e/visual.spec.ts --grep "@visual|@perf"
           fi
 
       - name: Остановить стек

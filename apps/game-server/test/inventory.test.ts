@@ -157,12 +157,73 @@ describe("инвентарь (issue 5)", () => {
     );
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.events.some((e) => e.type === "ItemUnequipped")).toBe(true);
-    expect(ctx.state.inventory.equipment[slot]).toBeUndefined();
+    expect(ctx.state.inventory.equipment[slot]).toBeFalsy();
     expect(ctx.state.inventory.items).toContain(itemId);
 
     // Replay: слот остался пустым.
     const store2 = new WorldStore(ctx.persistence);
     const restored = (await store2.get(ctx.state.worldId))!;
-    expect(restored.inventory.equipment[slot]).toBeUndefined();
+    // Слитый со старыми снапшотами стейт отдаёт null вместо undefined.
+    expect(restored.inventory.equipment[slot]).toBeNull();
+  });
+
+  it("расходник: UseItem лечит в бою, тратит предмет, без боя — отказ", async () => {
+    const ctx = await setup(seedWithEvent("battle"));
+    await ctx.store.grantItem(ctx.state, "healing-potion");
+    await ctx.store.grantItem(ctx.state, "rusty-sword");
+
+    // Вне боя расходник не применяется.
+    const noCombat = await ctx.handler.execute(
+      { type: "UseItem", worldId: ctx.state.worldId, itemId: "healing-potion" },
+      "hero",
+    );
+    expect(noCombat.ok).toBe(false);
+    if (!noCombat.ok) expect(noCombat.rejection.code).toBe("combat_not_found");
+
+    // Не расходный предмет отклоняется.
+    const notConsumable = await ctx.handler.execute(
+      { type: "UseItem", worldId: ctx.state.worldId, itemId: "rusty-sword" },
+      "hero",
+    );
+    expect(notConsumable.ok).toBe(false);
+    if (!notConsumable.ok) expect(notConsumable.rejection.code).toBe("invalid_command");
+
+    // Начать бой.
+    const battle = ctx.state.map.events.find((e) => e.kind === "battle")!;
+    ctx.state.playerPosition = { q: battle.q, r: battle.r };
+    const r = await ctx.handler.execute(
+      { type: "ResolveEvent", worldId: ctx.state.worldId, eventId: battle.id },
+      "hero",
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const started = r.events.find((e) => e.type === "CombatStarted");
+    if (!started || !("combatId" in started)) throw new Error("CombatStarted не пришёл");
+    const entry = (await ctx.store.getCombat(started.combatId as string))!;
+    const player = entry.combat.actors.find((a) => a.id === "player")!;
+    player.hp = 5;
+    await ctx.store.saveCombatEntry(entry);
+
+    const use = await ctx.handler.execute(
+      { type: "UseItem", worldId: ctx.state.worldId, itemId: "healing-potion" },
+      "hero",
+    );
+    expect(use.ok).toBe(true);
+    if (use.ok) {
+      const used = use.events.find((e) => e.type === "ItemUsed");
+      expect(used).toBeDefined();
+      expect(used && "heal" in used && used.heal).toBe(12);
+    }
+    const after = (await ctx.store.getCombat(started.combatId as string))!;
+    const healed = after.combat.actors.find((a) => a.id === "player")!;
+    expect(healed.hp).toBe(Math.min(healed.maxHp, 5 + 12));
+    expect(ctx.state.inventory.items).not.toContain("healing-potion");
+    // Не расходный предмет остался нетронутым.
+    expect(ctx.state.inventory.items).toContain("rusty-sword");
+
+    // Replay: предмет не вернулся после перезагрузки стейта.
+    const store2 = new WorldStore(ctx.persistence);
+    const restored = (await store2.get(ctx.state.worldId))!;
+    expect(restored.inventory.items).not.toContain("healing-potion");
   });
 });

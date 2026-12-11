@@ -14,15 +14,19 @@ import {
 } from "../src/index.js";
 
 describe("предметы и экипировка (issue 5)", () => {
-  it("библиотека: 6 предметов, слоты покрыты, id уникальны", () => {
-    expect(ITEMS.length).toBe(6);
-    expect(new Set(ITEMS.map((i) => i.id)).size).toBe(6);
+  it("библиотека: 20 предметов, слоты покрыты, id уникальны", () => {
+    expect(ITEMS.length).toBe(20);
+    expect(new Set(ITEMS.map((i) => i.id)).size).toBe(20);
     for (const slot of EQUIP_SLOTS) {
       expect(ITEMS.some((i) => i.slot === slot)).toBe(true);
     }
     expect(itemById("rusty-sword")?.name).toBe("Ржавый меч");
     expect(itemById("nope")).toBeUndefined();
-    expect(EMPTY_EQUIPMENT).toEqual({ weapon: null, armor: null, accessory: null });
+    expect(EMPTY_EQUIPMENT).toEqual(
+      Object.fromEntries(EQUIP_SLOTS.map((s) => [s, null])),
+    );
+    // Расходники в экипировку не входят.
+    expect(ITEMS.some((i) => i.slot === "consumable")).toBe(true);
   });
 
   it("applyEquipment: модификаторы суммируются, один предмет на слот", () => {

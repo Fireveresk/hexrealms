@@ -114,6 +114,6 @@ test("инвентарь: сокровище → предмет → экипир
   // Экипировка заняла свой слот — видно и через API, и пометкой ✓ в UI.
   const equipped = await getView(request, player, worldId);
   const slot = equipped.inventory.equipment;
-  expect(slot.weapon === itemId || slot.armor === itemId || slot.accessory === itemId).toBe(true);
+  expect(Object.values(slot)).toContain(itemId);
   await expect(itemButton).toContainText("✓");
 });

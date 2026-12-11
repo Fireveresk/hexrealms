@@ -165,6 +165,17 @@ export const UnequipItemCommandSchema = z
   .strict();
 export type UnequipItemCommand = z.infer<typeof UnequipItemCommandSchema>;
 
+/** Применить расходник (приёмка MVP): сейчас — зелье лечения в бою. */
+export const UseItemCommandSchema = z
+  .object({
+    type: z.literal("UseItem"),
+    commandId: z.string().uuid().optional(),
+    worldId: z.string().uuid(),
+    itemId: z.string().min(1),
+  })
+  .strict();
+export type UseItemCommand = z.infer<typeof UseItemCommandSchema>;
+
 export const CommandSchema = z.discriminatedUnion("type", [
   CreateWorldCommandSchema,
   MoveToCommandSchema,
@@ -176,6 +187,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
   ChoosePerkCommandSchema,
   EquipItemCommandSchema,
   UnequipItemCommandSchema,
+  UseItemCommandSchema,
 ]);
 export type Command = z.infer<typeof CommandSchema>;
 
@@ -419,7 +431,17 @@ export const ItemEquippedEventSchema = z
     worldId: z.string().uuid(),
     playerId: z.string().uuid(),
     itemId: z.string().min(1),
-    slot: z.enum(["weapon", "armor", "accessory"]),
+    slot: z.enum([
+      "weapon",
+      "shield",
+      "helmet",
+      "armor",
+      "hands",
+      "legs",
+      "belt",
+      "amulet",
+      "earrings",
+    ]),
     occurredAt: z.string(),
   })
   .strict();
@@ -431,11 +453,35 @@ export const ItemUnequippedEventSchema = z
     type: z.literal("ItemUnequipped"),
     worldId: z.string().uuid(),
     playerId: z.string().uuid(),
-    slot: z.enum(["weapon", "armor", "accessory"]),
+    slot: z.enum([
+      "weapon",
+      "shield",
+      "helmet",
+      "armor",
+      "hands",
+      "legs",
+      "belt",
+      "amulet",
+      "earrings",
+    ]),
     occurredAt: z.string(),
   })
   .strict();
 export type ItemUnequippedEvent = z.infer<typeof ItemUnequippedEventSchema>;
+
+/** Расходник применён в бою (приёмка MVP): зелье лечит игрока и тратится. */
+export const ItemUsedEventSchema = z
+  .object({
+    type: z.literal("ItemUsed"),
+    worldId: z.string().uuid(),
+    playerId: z.string().uuid(),
+    combatId: z.string().uuid(),
+    itemId: z.string().min(1),
+    heal: z.number().int().min(0),
+    occurredAt: z.string(),
+  })
+  .strict();
+export type ItemUsedEvent = z.infer<typeof ItemUsedEventSchema>;
 
 export const DomainEventSchema = z.discriminatedUnion("type", [
   WorldCreatedEventSchema,
@@ -451,6 +497,7 @@ export const DomainEventSchema = z.discriminatedUnion("type", [
   ItemGainedEventSchema,
   ItemEquippedEventSchema,
   ItemUnequippedEventSchema,
+  ItemUsedEventSchema,
 ]);
 export type DomainEvent = z.infer<typeof DomainEventSchema>;
 
@@ -471,7 +518,12 @@ export const HexViewSchema = z
     /** Проходимость гекса (issue 18: подсветка доступных ходов). */
     passable: z.boolean(),
     event: z
-      .object({ id: z.string(), kind: WorldEventKindSchema })
+      .object({
+        id: z.string(),
+        kind: WorldEventKindSchema,
+        /** Сколько врагов в бою (колода спрайтов на карте, приёмка MVP). */
+        enemies: z.number().int().min(1).optional(),
+      })
       .strict()
       .optional(),
   })
@@ -499,13 +551,20 @@ export const WorldViewSchema = z
       perks: z.array(z.string()),
       pendingPerkChoice: z.boolean(),
     }),
-    /** Инвентарь (issue 5): предметы мира и текущая экипировка по слотам. */
+    /** Инвентарь (issue 5; расширение приёмки): предметы мира и экипировка
+     *  по девяти слотам; расходники живут в items и применяются UseItem. */
     inventory: z.object({
       items: z.array(z.string()),
       equipment: z.object({
         weapon: z.string().nullable(),
+        shield: z.string().nullable(),
+        helmet: z.string().nullable(),
         armor: z.string().nullable(),
-        accessory: z.string().nullable(),
+        hands: z.string().nullable(),
+        legs: z.string().nullable(),
+        belt: z.string().nullable(),
+        amulet: z.string().nullable(),
+        earrings: z.string().nullable(),
       }),
     }),
   })

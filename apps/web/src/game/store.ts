@@ -136,6 +136,10 @@ export function createGameStore({ api }: StoreDeps) {
         set({ dungeonRunId: null, inDungeon: false });
         await refreshView();
         break;
+      case "ItemUsed":
+        await refreshCombat(event.combatId);
+        await refreshView();
+        break;
       default:
         await refreshView();
         break;
@@ -307,6 +311,17 @@ export function createGameStore({ api }: StoreDeps) {
         const events = await api.command({ type: "UnequipItem", worldId: state.worldId, itemId });
         for (const e of events) await handleServerEvent(e);
         await refreshView();
+      } catch (err) {
+        set({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    /** Применить расходник (приёмка MVP): зелье в активном бою. */
+    async useItem(itemId: string): Promise<void> {
+      if (!state.worldId) return;
+      try {
+        const events = await api.command({ type: "UseItem", worldId: state.worldId, itemId });
+        for (const e of events) await handleServerEvent(e);
       } catch (err) {
         set({ error: err instanceof Error ? err.message : String(err) });
       }

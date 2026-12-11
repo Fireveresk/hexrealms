@@ -44,7 +44,22 @@ export interface WorldSnapshot {
   inventory?:
     | {
         items: string[];
-        equipment: { weapon: string | null; armor: string | null; accessory: string | null };
+        /** Девять слотов (приёмка MVP); старые снапшоты с тремя
+         *  нормальны — недостающие слоты заполняются null при загрузке. */
+        equipment: Partial<
+          Record<
+            | "weapon"
+            | "shield"
+            | "helmet"
+            | "armor"
+            | "hands"
+            | "legs"
+            | "belt"
+            | "amulet"
+            | "earrings",
+            string | null
+          >
+        >;
       }
     | undefined;
   /** Сколько событий журнала уже учтено в снапшоте. */

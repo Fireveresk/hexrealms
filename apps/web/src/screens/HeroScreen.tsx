@@ -4,23 +4,29 @@
  * инвентарь с кнопками надевания.
  */
 import {
+  EQUIP_SLOTS,
   PERKS,
   applyEquipment,
   itemById,
   levelForExperience,
-  perkById,
   playerStats,
-  type EquipSlot,
 } from "@hexrealms/game-domain";
 import { gameStore, useGameStore } from "../game/store.js";
 import { playerAvatarLayers } from "../game/avatar.js";
 import { theme } from "../content.js";
 
-const SLOT_ORDER: EquipSlot[] = ["weapon", "armor", "accessory"];
-const SLOT_LABELS: Record<EquipSlot, string> = {
+const SLOT_ORDER = EQUIP_SLOTS;
+const SLOT_LABELS: Record<string, string> = {
   weapon: "Оружие",
+  shield: "Щит",
+  helmet: "Шлем",
   armor: "Броня",
-  accessory: "Аксессуар",
+  hands: "Руки",
+  legs: "Ноги",
+  belt: "Пояс",
+  amulet: "Амулет",
+  earrings: "Серьги",
+  consumable: "Расходник",
 };
 const STAT_LABELS: Array<[keyof ReturnType<typeof playerStats>, string]> = [
   ["maxHp", "HP"],
@@ -159,6 +165,20 @@ export function HeroScreen() {
             {view.inventory.items.map((id) => {
               const item = itemById(id);
               if (!item) return null;
+              if (item.slot === "consumable") {
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => void gameStore.useItem(id)}
+                    className="flex items-center justify-between rounded bg-emerald-950/60 border border-emerald-800 px-2 py-1.5 text-left text-xs text-emerald-100 active:bg-emerald-900"
+                    data-testid={`hero-item-${id}`}
+                  >
+                    <span>🧪 {item.name} — применить в бою</span>
+                    <span className="text-slate-500">{SLOT_LABELS[item.slot]}</span>
+                  </button>
+                );
+              }
               const equipped = view.inventory.equipment[item.slot] === id;
               return (
                 <button

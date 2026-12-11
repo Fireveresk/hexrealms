@@ -87,7 +87,8 @@ export class WorldScene extends Phaser.Scene {
   // GH #3: персистентный маркер героя (не пересоздаётся между рендерами —
   // ходит твином, а не «телепортируется»).
   private heroMarker: Phaser.GameObjects.Image | Phaser.GameObjects.Arc | null = null;
-  private heroHalo: Phaser.GameObjects.Arc | null = null;
+  /** Позиция героя с прошлого рендера: смена — сброс кольца выбора. */
+  private lastPlayerPos: { q: number; r: number } | null = null;
   private lastWorldId: string | null = null;
   /** Туман прошлого кадра: key → fog; смена на visible — плавное проявление. */
   private prevFog = new Map<string, string>();
@@ -126,7 +127,7 @@ export class WorldScene extends Phaser.Scene {
     if (this.markerLayer) this.tweens.killTweensOf(this.markerLayer.getAll());
     this.hexLayer?.removeAll(true);
     this.markerLayer?.removeAll(true);
-    this.selectedRing = null;
+    this.clearSelectedRing();
     const polygonPoints = hexCorners();
     const moveTargets = new Set(
       legalMoveTargets(view).map((h) => `${h.q},${h.r}`),
@@ -185,19 +186,47 @@ export class WorldScene extends Phaser.Scene {
       // Маркер события (сервер отдаёт только visible): спрайт слота из
       // темы (GH #2), при его отсутствии — жёлтый круг как раньше.
       // GH #3: «опасные» события (бой/данж/пещера) пульсируют.
+      // Бой (приёмка MVP): вместо жёлтого круга — спрайт(ы) врага;
+      // группа выглядит как колода: веер с наложением.
       if (hex.event) {
-        const slot = EVENT_SPRITE_SLOT[hex.event.kind];
-        const sprite = slot ? addSlotImage(this, slot, x, y - 2) : null;
-        if (sprite) {
-          this.markerLayer!.add(sprite);
-          if (PULSING_EVENTS.has(hex.event.kind)) this.addPulse(sprite);
+        if (hex.event.kind === "battle") {
+          const count = Math.min(3, hex.event.enemies ?? 1);
+          let tier = 0;
+          for (let i = 0; i < hex.event.id.length; i++) tier += hex.event.id.charCodeAt(i);
+          const slot = `enemy-t${(tier % 3) + 1}` as SpriteSlot;
+          let drew = false;
+          for (let i = 0; i < count; i++) {
+            const spread = (i - (count - 1) / 2) * 7;
+            const lift = i % 2 === 0 ? -1 : 1;
+            const sprite = addSlotImage(this, slot, x + spread, y + lift - 2);
+            if (sprite) {
+              drew = true;
+              this.markerLayer!.add(sprite);
+              this.addPulse(sprite);
+            }
+          }
+          if (!drew) {
+            const marker = this.add
+              .circle(x, y, 5, 0xffd75e)
+              .setOrigin(0, 0)
+              .setStrokeStyle(1, 0x101418);
+            this.markerLayer!.add(marker);
+            this.addPulse(marker);
+          }
         } else {
-          const marker = this.add
-            .circle(x, y, 5, 0xffd75e)
-            .setOrigin(0, 0)
-            .setStrokeStyle(1, 0x101418);
-          this.markerLayer!.add(marker);
-          if (PULSING_EVENTS.has(hex.event.kind)) this.addPulse(marker);
+          const slot = EVENT_SPRITE_SLOT[hex.event.kind];
+          const sprite = slot ? addSlotImage(this, slot, x, y - 2) : null;
+          if (sprite) {
+            this.markerLayer!.add(sprite);
+            if (PULSING_EVENTS.has(hex.event.kind)) this.addPulse(sprite);
+          } else {
+            const marker = this.add
+              .circle(x, y, 5, 0xffd75e)
+              .setOrigin(0, 0)
+              .setStrokeStyle(1, 0x101418);
+            this.markerLayer!.add(marker);
+            if (PULSING_EVENTS.has(hex.event.kind)) this.addPulse(marker);
+          }
         }
       }
     }
@@ -205,12 +234,27 @@ export class WorldScene extends Phaser.Scene {
     // Маркер игрока — персистентный: ходит твином между гексами (GH #3).
     const p = hexToPixel(view.playerPosition.q, view.playerPosition.r);
     this.updateHeroMarker(p.x, p.y, worldChanged);
+    // Герой сходил — кольцо выбора гекса больше неактуально, убираем.
+    if (
+      this.lastPlayerPos &&
+      (this.lastPlayerPos.q !== view.playerPosition.q ||
+        this.lastPlayerPos.r !== view.playerPosition.r)
+    ) {
+      this.clearSelectedRing();
+    }
+    this.lastPlayerPos = { ...view.playerPosition };
 
     // Центрируем камеру на игроке при первом рендере.
     if (!this.centeredOnPlayer) {
       this.centeredOnPlayer = true;
       this.cameras.main.centerOn(p.x, p.y);
     }
+  }
+
+  /** Снять кольцо выбора гекса (метод — чтобы TS не сужал поле до null). */
+  private clearSelectedRing(): void {
+    this.selectedRing?.destroy();
+    this.selectedRing = null;
   }
 
   /** Пульс маркера «агро»-события (GH #3): дыхание масштабом. */
@@ -234,9 +278,7 @@ export class WorldScene extends Phaser.Scene {
       if (!(this.heroMarker instanceof Phaser.GameObjects.Image)) {
         // Первое создание или замена фолбэк-круга на спрайт.
         this.heroMarker?.destroy();
-        this.heroHalo?.destroy();
         this.heroMarker = this.add.image(x, y - 2, key).setScale(SPRITE_SCALE);
-        this.heroHalo = this.add.circle(x, y, 10).setOrigin(0, 0).setStrokeStyle(2, 0x2f81f7, 0.9);
         return;
       }
       this.moveHero(x, y, jump);
@@ -245,8 +287,6 @@ export class WorldScene extends Phaser.Scene {
     // Фолбэк: спрайт не загрузился — белый круг с обводкой.
     if (!this.heroMarker || this.heroMarker instanceof Phaser.GameObjects.Image) {
       this.heroMarker?.destroy();
-      this.heroHalo?.destroy();
-      this.heroHalo = null;
       this.heroMarker = this.add.circle(x, y, 7, 0xffffff).setStrokeStyle(2, 0x2f81f7);
       return;
     }
@@ -256,23 +296,18 @@ export class WorldScene extends Phaser.Scene {
   /** Ход героя: твин к новому гексу; jump (смена мира) — мгновенно. */
   private moveHero(x: number, y: number, jump: boolean): void {
     const marker = this.heroMarker!;
-    const markerY = this.heroHalo ? y - 2 : y;
-    this.tweens.killTweensOf(this.heroHalo ? [marker, this.heroHalo] : [marker]);
+    this.tweens.killTweensOf(marker);
     if (jump) {
-      marker.setPosition(x, markerY);
-      this.heroHalo?.setPosition(x, y);
+      marker.setPosition(x, y - 2);
       return;
     }
     this.tweens.add({
       targets: marker,
       x,
-      y: markerY,
+      y: y - 2,
       duration: HERO_MOVE_MS,
       ease: "Sine.easeInOut",
     });
-    if (this.heroHalo) {
-      this.tweens.add({ targets: this.heroHalo, x, y, duration: HERO_MOVE_MS, ease: "Sine.easeInOut" });
-    }
   }
 
   private setupCamera(): void {
@@ -288,6 +323,18 @@ export class WorldScene extends Phaser.Scene {
     let dragging = false;
     let lastX = 0;
     let lastY = 0;
+    // Страховка от «прилипшего» курсора: если pointerup случился вне
+    // канваса (например, клик увёл нас на экран боя и обратно), Phaser
+    // может не доставить up — глушим drag и по окну.
+    const stopDrag = () => {
+      dragging = false;
+    };
+    window.addEventListener("pointerup", stopDrag);
+    window.addEventListener("pointercancel", stopDrag);
+    this.events.once(Phaser.Scenes.Events.DESTROY, () => {
+      window.removeEventListener("pointerup", stopDrag);
+      window.removeEventListener("pointercancel", stopDrag);
+    });
     this.input.on("pointerdown", (p: Phaser.Input.Pointer) => {
       dragging = true;
       lastX = p.x;
@@ -313,10 +360,7 @@ export class WorldScene extends Phaser.Scene {
         if (obj.getData("moveTarget") === true) {
           // Ход: кольцо выбора не рисуем — иначе белый круг остаётся
           // на гексе, с которого герой уже ушёл.
-          if (this.selectedRing) {
-            this.selectedRing.destroy();
-            this.selectedRing = null;
-          }
+          this.clearSelectedRing();
           this.eventsRef.onHexMove?.({ q, r });
           return;
         }

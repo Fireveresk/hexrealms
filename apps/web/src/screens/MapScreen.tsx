@@ -18,11 +18,18 @@ interface SelectedHex {
   fog: string;
 }
 
-// Подписи действий — из словаря активного пака (issue 3).
-const SLOT_LABELS: Record<EquipSlot, string> = {
+// Подписи действий — из словаря активного пака (issue 3; расширение приёмки).
+const SLOT_LABELS: Record<EquipSlot | "consumable", string> = {
   weapon: "оружие",
+  shield: "щит",
+  helmet: "шлем",
   armor: "броня",
-  accessory: "аксессуар",
+  hands: "руки",
+  legs: "ноги",
+  belt: "пояс",
+  amulet: "амулет",
+  earrings: "серьги",
+  consumable: "расходник",
 };
 
 const EVENT_ACTION_LABELS: Record<WorldEventKind, string> = {
@@ -114,8 +121,20 @@ export function MapScreen() {
           {view.inventory.items.map((id) => {
             const item = itemById(id);
             if (!item) return null;
-            const equipped =
-              view.inventory.equipment[item.slot] === id;
+            if (item.slot === "consumable") {
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => void gameStore.useItem(id)}
+                  className="rounded bg-emerald-900/70 px-2 py-1 text-left text-emerald-100 active:bg-emerald-800"
+                  data-testid={`item-${id}`}
+                >
+                  🧪 {item.name} — применить в бою
+                </button>
+              );
+            }
+            const equipped = view.inventory.equipment[item.slot] === id;
             return (
               <button
                 key={id}

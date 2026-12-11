@@ -20,7 +20,7 @@ import type {
   WorldView,
 } from "@hexrealms/game-contracts";
 import type { EquipSlot } from "@hexrealms/game-domain";
-import { ITEMS } from "@hexrealms/game-domain";
+import { EMPTY_EQUIPMENT, ITEMS, type EquipmentState } from "@hexrealms/game-domain";
 import { MemoryPersistence, type Persistence, type WorldSnapshot } from "./persistence/index.js";
 import type { CombatSnapshot } from "./persistence/types.js";
 
@@ -68,7 +68,7 @@ export interface WorldState {
   /** Инвентарь (issue 5): предметы (id из библиотеки домена) и экипировка. */
   inventory: {
     items: string[];
-    equipment: { weapon: string | null; armor: string | null; accessory: string | null };
+    equipment: EquipmentState;
   };
 }
 
@@ -165,9 +165,10 @@ export class WorldStore {
       inventory: snap.inventory
         ? {
             items: [...snap.inventory.items],
-            equipment: { ...snap.inventory.equipment },
+            // Старые снапшоты (три слота) — недостающие слоты null.
+            equipment: { ...EMPTY_EQUIPMENT, ...snap.inventory.equipment },
           }
-        : { items: [], equipment: { weapon: null, armor: null, accessory: null } },
+        : { items: [], equipment: { ...EMPTY_EQUIPMENT } },
     };
     // Доматываем события, произошедшие после снапшота.
     for (const event of log.slice(snap.eventCount)) {
@@ -200,7 +201,7 @@ export class WorldStore {
       gold: 0,
       experience: 0,
       hero: { perks: [], pendingPerkChoice: false },
-      inventory: { items: [], equipment: { weapon: null, armor: null, accessory: null } },
+      inventory: { items: [], equipment: { ...EMPTY_EQUIPMENT } },
     };
     this.logs.set(worldId, []);
     this.states.set(worldId, state);
@@ -497,6 +498,44 @@ export class WorldStore {
     await this.saveSnapshot(state);
   }
 
+  /** Применить расходник в бою (приёмка MVP): лечит игрока, тратит предмет. */
+  async useConsumable(
+    state: WorldState,
+    entry: CombatEntry,
+    itemId: string,
+    heal: number,
+  ): Promise<void> {
+    const player = entry.combat.actors.find((a) => a.id === "player");
+    if (!player) throw new Error("игрок не найден в бою");
+    player.hp = Math.min(player.maxHp, player.hp + heal);
+    state.inventory.items = state.inventory.items.filter((i) => i !== itemId);
+    await this.saveCombatEntry(entry);
+    await this.emit(state.worldId, {
+      type: "ItemUsed",
+      worldId: state.worldId,
+      playerId: state.playerId,
+      combatId: entry.combatId,
+      itemId,
+      heal,
+      occurredAt: new Date().toISOString(),
+    });
+    await this.saveSnapshot(state);
+  }
+
+  /** Активный (не терминальный) бой игрока в мире — для расходников. */
+  async findActiveCombat(
+    worldId: string,
+    playerId: string,
+  ): Promise<CombatEntry | undefined> {
+    for (const entry of this.combats.values()) {
+      if (entry.worldId !== worldId || entry.playerId !== playerId) continue;
+      const phase = entry.combat.phase;
+      if (phase === "victory" || phase === "defeat" || phase === "retreat") continue;
+      return entry;
+    }
+    return undefined;
+  }
+
   /** Создать экземпляр данжа (issue 15). Карта — детерминирована от seed. */
   async enterDungeon(state: WorldState, eventId: string): Promise<string> {
     const runId = randomUUID();
@@ -552,7 +591,7 @@ export class WorldStore {
       dungeonRun: null,
       gold: 0,
       hero: { perks: [], pendingPerkChoice: false },
-      inventory: { items: [], equipment: { weapon: null, armor: null, accessory: null } },
+      inventory: { items: [], equipment: { ...EMPTY_EQUIPMENT } },
       experience: 0,
     };
     for (const event of log) {
@@ -656,6 +695,9 @@ function applyEvent(state: WorldState, event: DomainEvent): void {
     case "ItemUnequipped":
       delete state.inventory.equipment[event.slot];
       break;
+    case "ItemUsed":
+      state.inventory.items = state.inventory.items.filter((i) => i !== event.itemId);
+      break;
     default:
       break;
   }
@@ -711,11 +753,16 @@ export function buildWorldView(state: WorldState): WorldView {
     };
     // События — только в зоне видимости и только неразрешённые.
     if (fog === "visible" && eventId && pendingEvents.has(eventId)) {
-      view.event = {
-        id: eventId,
-        // Наборы kind совпадают в домене и контрактах; тип уже проверен Zod-схемой.
-        kind: pendingEvents.get(eventId)! as WorldEventKind,
-      };
+      const kind = pendingEvents.get(eventId)! as WorldEventKind;
+      view.event = { id: eventId, kind };
+      // Бой: число врагов детерминировано тем же сидом, что и createCombat
+      // в commands.startBattle — клиент рисует «колоду» спрайтов.
+      if (kind === "battle") {
+        const seedStr = run
+          ? `dungeon-battle:${run.runId}:${eventId}`
+          : `battle:${state.worldId}:${eventId}`;
+        view.event.enemies = 1 + (hashString(seedStr) % 2);
+      }
     }
     hexes.push(view);
   }

@@ -6,7 +6,7 @@
  * эффектам события CombatActionResolved (без парсинга строк лога).
  */
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { PERKS, itemById, perkById } from "@hexrealms/game-domain";
+import { EQUIP_SLOTS, PERKS, itemById, perkById } from "@hexrealms/game-domain";
 import { themeSprite, type SpriteSlot, type ThemePack } from "@hexrealms/game-content";
 import { gameStore, useGameStore } from "../game/store.js";
 import { playerAvatarLayers } from "../game/avatar.js";
@@ -53,7 +53,7 @@ export function BattleScreen() {
   const buffParts: string[] = [];
   if (view) {
     for (const id of view.hero.perks) buffParts.push(perkById(id)?.name ?? id);
-    for (const slot of ["weapon", "armor", "accessory"] as const) {
+    for (const slot of EQUIP_SLOTS) {
       const itemId = view.inventory.equipment[slot];
       if (itemId) buffParts.push(itemById(itemId)?.name ?? itemId);
     }
@@ -294,6 +294,23 @@ export function BattleScreen() {
           >
             Отступить
           </button>
+          {/* Расходники (приёмка MVP): зелья из инвентаря прямо в бою. */}
+          {view &&
+            view.inventory.items
+              .map((id) => itemById(id))
+              .filter((item) => item?.slot === "consumable")
+              .map((item) => (
+                <button
+                  key={item!.id}
+                  type="button"
+                  disabled={player ? player.hp >= player.maxHp : true}
+                  className="rounded-lg bg-emerald-800 px-4 py-2 text-sm font-medium text-white active:bg-emerald-700 disabled:opacity-40"
+                  onClick={() => void gameStore.useItem(item!.id)}
+                  data-testid={`potion-${item!.id}`}
+                >
+                  🧪 {item!.name} (+{item!.use?.heal} HP)
+                </button>
+              ))}
         </div>
       )}
 

@@ -281,6 +281,10 @@ export class CommandHandler {
         if (!item || !state.inventory.items.includes(command.itemId)) {
           return reject("item_not_found", "предмет не найден в инвентаре");
         }
+        // Расходники не экипируются — они применяются командой UseItem.
+        if (item.slot === "consumable") {
+          return reject("invalid_command", "расходники нельзя экипировать");
+        }
         const before = this.store.getEvents(state.worldId).length;
         await this.store.equipItem(state, command.itemId, item.slot);
         return {
@@ -295,11 +299,39 @@ export class CommandHandler {
         const { state } = owned;
         const item = itemById(command.itemId);
         const slot = item?.slot;
-        if (!item || !slot || state.inventory.equipment[slot] !== command.itemId) {
+        if (
+          !item ||
+          !slot ||
+          slot === "consumable" ||
+          state.inventory.equipment[slot] !== command.itemId
+        ) {
           return reject("item_not_equipped", "предмет не экипирован");
         }
         const before = this.store.getEvents(state.worldId).length;
         await this.store.unequipItem(state, slot);
+        return {
+          ok: true,
+          events: this.store.getEvents(state.worldId).slice(before) as DomainEvent[],
+          deduplicated: false,
+        };
+      }
+      case "UseItem": {
+        const owned = await this.ownedWorld(command.worldId, playerId);
+        if (!("state" in owned)) return owned;
+        const { state } = owned;
+        const item = itemById(command.itemId);
+        if (!item || !state.inventory.items.includes(command.itemId)) {
+          return reject("item_not_found", "предмет не найден в инвентаре");
+        }
+        if (!item.use) return reject("invalid_command", "предмет не расходный");
+        const entry = await this.store.findActiveCombat(state.worldId, playerId);
+        if (!entry) return reject("combat_not_found", "зелья применяются в бою");
+        const player = entry.combat.actors.find((a) => a.id === "player");
+        if (!player || player.hp <= 0 || player.hp >= player.maxHp) {
+          return reject("invalid_state_transition", "зелье сейчас не нужно");
+        }
+        const before = this.store.getEvents(state.worldId).length;
+        await this.store.useConsumable(state, entry, command.itemId, item.use.heal);
         return {
           ok: true,
           events: this.store.getEvents(state.worldId).slice(before) as DomainEvent[],

@@ -1,0 +1,27 @@
+HEXREALMS — default "classic" pack SFX
+======================================
+
+All sounds in this directory are from Kenney.nl audio packs, licensed
+CC0 1.0 Universal (public domain dedication).
+
+License: https://creativecommons.org/publicdomain/zero/1.0/
+         (SPDX-License-Identifier: CC0-1.0)
+
+Sources (files re-hosted in public GitHub mirrors of the Kenney packs):
+- Kenney "Impact Sounds"  (via CodingQuests/2D-Roguelike-Tutorial-youtube,
+  Assets/Audio):
+    impactPunch_medium_000.ogg  -> punch-medium-1.ogg
+    impactPunch_medium_001.ogg  -> punch-medium-2.ogg
+    impactPunch_heavy_000.ogg   -> punch-heavy-1.ogg
+    impactSoft_heavy_000.ogg    -> soft-heavy-1.ogg
+    impactSoft_heavy_001.ogg    -> soft-heavy-2.ogg
+    handleCoins.ogg             -> coins.ogg
+    click1.ogg                  -> click.ogg
+- Kenney "Interface Sounds" (via ShadowBlip/OpenGamepadUI,
+  assets/audio/interface):
+    confirmation_001.ogg        -> confirm.ogg
+    error_002.ogg               -> error.ogg
+
+No modifications beyond the file renames above.
+Attribution is not required by the license; this file is kept
+for provenance.

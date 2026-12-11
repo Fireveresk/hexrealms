@@ -10,6 +10,7 @@ import { PERKS, itemById, perkById } from "@hexrealms/game-domain";
 import { themeSprite, type SpriteSlot, type ThemePack } from "@hexrealms/game-content";
 import { gameStore, useGameStore } from "../game/store.js";
 import { theme } from "../content.js";
+import { playSound } from "../audio.js";
 
 /** Тир врага по maxHp (движок: 8 + tier*7 → 15/22/29) — для слота спрайта. */
 function enemySlot(maxHp: number): SpriteSlot {
@@ -61,10 +62,12 @@ export function BattleScreen() {
   // чтобы вспышка перезапускалась на каждом новом событии.
   const [flash, setFlash] = useState<Record<string, number>>({});
   const prevHpRef = useRef<Map<string, number> | null>(null);
+  const prevStateRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!combat) {
       prevHpRef.current = null;
+      prevStateRef.current = null;
       return;
     }
     const prev = prevHpRef.current;
@@ -76,11 +79,22 @@ export function BattleScreen() {
       if (before !== undefined && actor.hp < before) {
         hits[actor.id] = combat.log.length;
         changed = true;
+        // Звук боя (GH #6): урон по врагу — hit, по игроку — hurt, падение — death.
+        playSound(actor.side === "player" ? "hurt" : "hit");
+        if (actor.hp === 0) playSound("death");
       }
       next.set(actor.id, actor.hp);
     }
     prevHpRef.current = next;
     if (changed) setFlash((f) => ({ ...f, ...hits }));
+    // Исход боя: переход состояния — один характерный звук.
+    const prevState = prevStateRef.current;
+    if (prevState && prevState !== combat.state) {
+      if (combat.state === "victory") playSound("reward");
+      else if (combat.state === "defeat") playSound("error");
+      else if (combat.state === "retreat") playSound("click");
+    }
+    prevStateRef.current = combat.state;
   }, [combat]);
 
   if (!combat) {
@@ -200,7 +214,10 @@ export function BattleScreen() {
                   key={perk.id}
                   type="button"
                   className="rounded-lg bg-emerald-800 px-3 py-2 text-left text-xs text-white active:bg-emerald-700"
-                  onClick={() => void gameStore.choosePerk(perk.id)}
+                  onClick={() => {
+                    playSound("confirm");
+                    void gameStore.choosePerk(perk.id);
+                  }}
                   data-testid={`perk-${perk.id}`}
                 >
                   {perk.name} — {perk.description}
@@ -255,7 +272,10 @@ export function BattleScreen() {
           <button
             type="button"
             className="rounded-lg bg-slate-700 px-4 py-2 text-sm font-medium text-slate-200 active:bg-slate-600"
-            onClick={() => void gameStore.retreat()}
+            onClick={() => {
+              playSound("click");
+              void gameStore.retreat();
+            }}
             data-testid="retreat-button"
           >
             Отступить

@@ -3,6 +3,7 @@
  */
 import { gameStore, useGameStore, type Screen } from "../game/store.js";
 import { theme } from "../content.js";
+import { playSound } from "../audio.js";
 
 const TABS: Array<{ id: Screen; label: string }> = [
   { id: "map", label: theme.ui["tab.map"]! },
@@ -24,7 +25,10 @@ export function TabBar() {
           <button
             key={tab.id}
             type="button"
-            onClick={() => gameStore.setScreen(tab.id)}
+            onClick={() => {
+              playSound("click");
+              gameStore.setScreen(tab.id);
+            }}
             className={`relative py-3 text-sm font-medium ${
               active ? "text-amber-300" : "text-slate-400"
             }`}

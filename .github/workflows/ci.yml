@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      update_snapshots:
+        description: "Перегенерировать базлайны визуальной регрессии (коммитить из артефакта)"
+        type: boolean
+        default: false
 
 jobs:
   check-build-test:
@@ -160,3 +166,73 @@ jobs:
       - name: Остановить стек
         if: always()
         run: docker compose --profile prod down -v
+
+  # Визуальная регрессия (GH #4): скриншоты карты/боя/героя против базлайнов
+  # в репо (e2e/visual.spec.ts-snapshots/). Базлайны — от ubuntu-раннера:
+  # обновляются вручную (workflow_dispatch, update_snapshots=true), снимки
+  # забираются из артефакта и коммитятся. Расхождение > maxDiffPixelRatio
+  # роняет джобу.
+  visual-regression:
+    runs-on: ubuntu-latest
+    env:
+      AUTH_SECRET: e2e-ci-secret
+      SERVER_IMAGE: hexrealms-server:ci
+      BASE_URL: http://localhost:8080
+      VITE_API_URL: http://localhost:8080
+      UPDATE_SNAPSHOTS: ${{ inputs.update_snapshots || 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build workspace-пакетов (для импортов e2e-спеков)
+        run: pnpm --filter @hexrealms/web... build
+
+      - name: Build server image (текущий коммит)
+        run: docker build -t hexrealms-server:ci .
+
+      - name: Поднять продовый стек
+        run: docker compose --profile prod up -d --build --wait
+
+      - name: Логи контейнеров при падении
+        if: failure()
+        run: docker compose --profile prod logs --no-color
+
+      # Режим обновления: явный флаг dispatch ИЛИ самобутстрап при первом
+      # прогоне (нет всех трёх базлайнов в репо) — main не уходит в красный,
+      # сгенерированные снимки забираются из артефакта и коммитятся.
+      - name: Playwright visual (сравнение или --update-snapshots)
+        run: |
+          pnpm --filter @hexrealms/web exec playwright install --with-deps chromium
+          BASELINES=$(ls apps/web/e2e/visual.spec.ts-snapshots/*-chromium-linux.png 2>/dev/null | wc -l)
+          if [ "$UPDATE_SNAPSHOTS" = "true" ] || [ "$BASELINES" -ne 3 ]; then
+            pnpm --filter @hexrealms/web exec playwright test e2e/visual.spec.ts --update-snapshots
+          else
+            pnpm --filter @hexrealms/web exec playwright test e2e/visual.spec.ts
+          fi
+
+      - name: Остановить стек
+        if: always()
+        run: docker compose --profile prod down -v
+
+      # В режиме обновления джоба не падает на отсутствующих базлайнах:
+      # сгенерированные снимки забираются из артефакта и коммитятся в репо.
+      - name: Загрузить снимки (базлайны для коммита / дифы при падении)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-snapshots
+          path: |
+            apps/web/e2e/visual.spec.ts-snapshots/
+            apps/web/test-results/
+          retention-days: 7

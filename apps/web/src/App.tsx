@@ -14,6 +14,7 @@ import { HeroScreen } from "./screens/HeroScreen.js";
 import { AuthScreen } from "./screens/AuthScreen.js";
 import { MenuScreen } from "./screens/MenuScreen.js";
 import { WorldsScreen } from "./screens/WorldsScreen.js";
+import { ArenaScreen } from "./screens/ArenaScreen.js";
 
 export function App() {
   const { screen, error, status } = useGameStore();
@@ -35,6 +36,7 @@ export function App() {
             {screen === "auth" && <AuthScreen />}
             {screen === "menu" && <MenuScreen />}
             {screen === "worlds" && <WorldsScreen />}
+            {screen === "arena" && <ArenaScreen />}
           </div>
         )}
         <div

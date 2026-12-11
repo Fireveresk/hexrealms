@@ -237,7 +237,8 @@ export function createGameServer(options: GameServerOptions = {}) {
       const snapshots = await persistence.listSnapshotsByMember(playerId);
       res.end(
         JSON.stringify(
-          snapshots.map((snap) => ({
+          // Аренные миры (issue #8) — служебные, в списке не показываем.
+          snapshots.filter((snap) => snap.arena !== true).map((snap) => ({
             worldId: snap.worldId,
             ownerId: snap.playerId,
             seed: snap.seed,
@@ -288,12 +289,28 @@ export function createGameServer(options: GameServerOptions = {}) {
         playerId = ANON_PLAYER_ID;
       }
       const entry = await store.getCombat(combatMatch[1]!);
-      if (!entry || entry.playerId !== playerId) {
+      // PvP-арена (issue #8): бой видят оба участника; владельцу — actor "player",
+      // сопернику — actor "enemy-1" (маппинг через pvpPlayers порядком).
+      const pvpYouActorId =
+        entry?.pvp && entry.pvpPlayers
+          ? entry.pvpPlayers[0] === playerId
+            ? "player"
+            : entry.pvpPlayers[1] === playerId
+              ? "enemy-1"
+              : undefined
+          : undefined;
+      const allowed =
+        entry &&
+        (entry.playerId === playerId ||
+          pvpYouActorId !== undefined ||
+          // Участник отряда мира боя (кооп/PvE) — прежняя логика.
+          ((await store.get(entry.worldId))?.memberIds.includes(playerId) ?? false));
+      if (!entry || !allowed) {
         res.statusCode = 404;
         res.end(JSON.stringify({ code: "combat_not_found", message: "бой не найден" }));
         return;
       }
-      res.end(JSON.stringify(buildCombatView(entry)));
+      res.end(JSON.stringify(buildCombatView(entry, pvpYouActorId)));
       return;
     }
 

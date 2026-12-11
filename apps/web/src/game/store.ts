@@ -8,7 +8,7 @@ import type { CombatView, DomainEvent, WorldView } from "@hexrealms/game-contrac
 import type { CombatEffect } from "@hexrealms/game-domain";
 import { api as defaultApi, getSavedWorldId, getToken, saveWorldId, setToken, type GameApi, type WorldSummary } from "../api/client.js";
 
-export type Screen = "map" | "battle" | "hero" | "auth" | "menu" | "worlds";
+export type Screen = "map" | "battle" | "hero" | "auth" | "menu" | "worlds" | "arena";
 
 export interface GameState {
   status: "idle" | "loading" | "ready" | "error";
@@ -34,6 +34,8 @@ export interface GameState {
   worlds: WorldSummary[] | null;
   /** Заметка на экране меню (режимы в разработке). */
   notice: string | null;
+  /** PvP-арена (issue #8): подбор соперника, статус очереди. */
+  arena: { status: "idle" | "queued" | "matched"; opponent: string | null };
 }
 
 const initialState: GameState = {
@@ -50,6 +52,7 @@ const initialState: GameState = {
   combatFx: null,
   worlds: null,
   notice: null,
+  arena: { status: "idle", opponent: null },
 };
 
 export interface StoreDeps {
@@ -151,6 +154,17 @@ export function createGameStore({ api }: StoreDeps) {
         await refreshCombat(event.combatId);
         await refreshView();
         break;
+      case "ArenaMatched":
+        // Issue #8: queued — ждём пару; иначе пара найдена (CombatStarted
+        // откроет бой) или поиск отменён/завершён без пары.
+        if (event.queued) {
+          set({ arena: { status: "queued", opponent: null } });
+        } else if (event.opponentName) {
+          set({ arena: { status: "matched", opponent: event.opponentName } });
+        } else {
+          set({ arena: { status: "idle", opponent: null } });
+        }
+        break;
       default:
         await refreshView();
         break;
@@ -240,6 +254,7 @@ export function createGameStore({ api }: StoreDeps) {
         inDungeon: false,
         error: null,
         notice: null,
+        arena: { status: "idle", opponent: null },
       });
     },
 
@@ -248,18 +263,57 @@ export function createGameStore({ api }: StoreDeps) {
       set({ screen: "menu", notice: null });
     },
 
-    /** Выбор режима: одиночный — к списку миров; прочие — заметка. */
+    /** Выбор режима: одиночный — к списку миров; сетевой — арена PvP. */
     selectMode(mode: "single" | "network" | "campaign"): void {
       if (mode === "single") {
         void this.openWorlds();
         return;
       }
+      if (mode === "network") {
+        set({ screen: "arena", notice: null, error: null });
+        return;
+      }
       set({
-        notice:
-          mode === "network"
-            ? "Сетевой режим появится в Sprint 4 — дружеский PvP (issue #8)."
-            : "Кампания появится в Sprint 4 (issue #12): цепочка миров с сюжетом.",
+        notice: "Кампания появится в Sprint 4 (issue #12): цепочка миров с сюжетом.",
       });
+    },
+
+    /** Встать в очередь арены (issue #8); allowBot — сразу спарринг с ботом. */
+    async joinArena(allowBot = false): Promise<void> {
+      if (state.arena.status === "queued") return;
+      // Лента событий арены привязана к миру: без мира (вход из меню)
+      // создаём домашний мир автоматически — иначе события не придут.
+      // createWorldFlow открывает карту — возвращаемся на арену.
+      if (!state.worldId) {
+        await this.createWorldFlow("small");
+        set({ screen: "arena" });
+      }
+      set({
+        arena: { status: allowBot ? "matched" : "queued", opponent: null },
+        error: null,
+      });
+      try {
+        const events = await api.command({
+          type: "JoinArena",
+          ...(allowBot ? { allowBot: true } : {}),
+        });
+        for (const e of events) await handleServerEvent(e);
+      } catch (err) {
+        set({
+          arena: { status: "idle", opponent: null },
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+
+    /** Покинуть очередь арены (issue #8). */
+    async leaveArena(): Promise<void> {
+      try {
+        await api.command({ type: "LeaveArena" });
+      } catch {
+        // Очередь серверная: даже при сетевой ошибке сбрасываем локально.
+      }
+      set({ arena: { status: "idle", opponent: null } });
     },
 
     /** Загрузить список миров игрока и открыть экран выбора. */
@@ -361,7 +415,7 @@ export function createGameStore({ api }: StoreDeps) {
 
     /** Закрыть терминальный бой и вернуться на карту (issue 19). */
     closeCombat(): void {
-      set({ combat: null, screen: "map", lastCombatRewards: null });
+      set({ combat: null, screen: "map", lastCombatRewards: null, arena: { status: "idle", opponent: null } });
     },
 
     /** Разрешить событие на гексе, где стоит игрок (issue 18). */

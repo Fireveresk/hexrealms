@@ -70,6 +70,8 @@ export interface WorldState {
     items: string[];
     equipment: EquipmentState;
   };
+  /** Аренный мир (issue #8): служебный, скрыт из «моих миров». */
+  arena?: boolean;
 }
 
 export type Listener = (event: DomainEvent) => void;
@@ -106,6 +108,27 @@ export class WorldStore {
     }
   }
 
+  /** Публикация события в ленту мира извне обработчика команд (issue #8:
+   *  PvP-события рассылаются в домашние миры обоих участников арены). */
+  async publish(worldId: string, event: DomainEvent): Promise<void> {
+    await this.emit(worldId, event);
+  }
+
+  /** Основной (самый прокачанный) мир игрока — герой и лента для арены (issue #8). */
+  async playerWorld(playerId: string): Promise<WorldState | undefined> {
+    const snaps = await this.persistence.listSnapshotsByMember(playerId);
+    let best: { experience: number; worldId: string } | undefined;
+    for (const snap of snaps) {
+      // Аренные миры (issue #8) — служебные: домашним не считаются.
+      if (snap.arena === true) continue;
+      if (!best || snap.experience > best.experience) {
+        best = { experience: snap.experience, worldId: snap.worldId };
+      }
+    }
+    if (!best) return undefined;
+    return this.get(best.worldId);
+  }
+
   /** Живой мир из кэша или восстановленный из персистентности. */
   async get(worldId: string): Promise<WorldState | undefined> {
     const cached = this.states.get(worldId);
@@ -133,6 +156,7 @@ export class WorldStore {
       ),
       resolvedEvents: new Set(snap.resolvedEvents),
       explored: new Set(snap.explored),
+      arena: snap.arena === true,
       dungeonRun: (() => {
         const run = snap.dungeonRun;
         if (!run) return null;
@@ -311,6 +335,7 @@ export class WorldStore {
       gold: state.gold,
       experience: state.experience,
       memberIds: [...state.memberIds],
+      ...(state.arena ? { arena: true } : {}),
       hero: { perks: [...state.hero.perks], pendingPerkChoice: state.hero.pendingPerkChoice },
       inventory: {
         items: [...state.inventory.items],

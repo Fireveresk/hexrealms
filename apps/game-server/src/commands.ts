@@ -26,8 +26,13 @@ import {
   EQUIP_SLOTS,
   hexDistance,
   findPath,
+  playerStats,
+  applyEquipment,
+  POWER_STRIKE,
   type CombatAction,
   type CombatEffect,
+  type EnemyInput,
+  type PlayerInput,
 } from "@hexrealms/game-domain";
 
 /** Радиус агро мобов данжа (issue 6): мобы в радиусе идут к игроку. */
@@ -60,6 +65,9 @@ export interface ContentOptions {
 let fallbackRegistry: ContentRegistry | undefined;
 
 export class CommandHandler {
+  /** Очередь арены (issue #8): игроки, ждущие дружеского PvP-пара. */
+  private arenaQueue: Array<{ playerId: string; level: number }> = [];
+
   constructor(private store: WorldStore, private content: ContentOptions = {}) {}
 
   /** Активная тема: контент врагов/героя из пака вместо хардкода (issue 3). */
@@ -81,7 +89,9 @@ export class CommandHandler {
           ? `dungeon:${command.dungeonRunId}`
           : command.type === "SubmitCombatAction"
             ? `combat:${command.combatId}`
-            : command.worldId;
+            : command.type === "JoinArena" || command.type === "LeaveArena"
+              ? `arena:${playerId}`
+              : command.worldId;
     if (command.commandId) {
       const existing = await this.store.getCommandResult(scope, command.commandId);
       if (existing) {
@@ -342,12 +352,219 @@ export class CommandHandler {
         const entry = await this.store.getCombat(command.combatId);
         const entryWorld = entry ? await this.store.get(entry.worldId) : undefined;
         // Кооп: действовать в бою может любой участник отряда мира (issue 24).
+        // Для PvP (issue #8) мир арены содержит обоих участников.
         if (!entry || !entryWorld || !entryWorld.memberIds.includes(playerId)) {
           return reject("combat_not_found", "бой не найден");
         }
-        return this.advanceCombat(entry, command.action);
+        return this.advanceCombat(entry, command.action, playerId);
+      }
+
+      case "JoinArena": {
+        // Домашний мир нужен как «трибуна» (лента событий арены); если игрок
+        // зашел сразу в сетевой режим — создаём мир автоматически (issue #8).
+        let home = await this.store.playerWorld(playerId);
+        if (!home) {
+          home = await this.store.createWorld(playerId, `home-${playerId}`, "small");
+        }
+        const level = levelForExperience(home.experience);
+        // Повторный JoinArena — перестановка в очереди, а не дубликат.
+        this.arenaQueue = this.arenaQueue.filter((e) => e.playerId !== playerId);
+        // allowBot — спарринг с ботом без ожидания пары (15 с на клиенте).
+        if (command.allowBot === true) {
+          return this.arenaMatch(home, level, "bot");
+        }
+        const idx = this.arenaQueue.findIndex((e) => Math.abs(e.level - level) <= 2);
+        if (idx === -1) {
+          this.arenaQueue.push({ playerId, level });
+          await this.store.publish(home.worldId, {
+            type: "ArenaMatched",
+            worldId: home.worldId,
+            playerId,
+            queued: true,
+            opponentName: null,
+            occurredAt: new Date().toISOString(),
+          });
+          return { ok: true, events: [], deduplicated: false };
+        }
+        const [opponent] = this.arenaQueue.splice(idx, 1);
+        const oppHome = await this.store.playerWorld(opponent!.playerId);
+        if (!oppHome) {
+          // Мир соперника исчез (restart и т.п.) — встаём в очередь сами.
+          this.arenaQueue.push({ playerId, level });
+          await this.store.publish(home.worldId, {
+            type: "ArenaMatched",
+            worldId: home.worldId,
+            playerId,
+            queued: true,
+            opponentName: null,
+            occurredAt: new Date().toISOString(),
+          });
+          return { ok: true, events: [], deduplicated: false };
+        }
+        // Кто дольше ждал в очереди — тот сторона "player" (герой защиты);
+        // вошедший сейчас — соперник ("enemy-1").
+        return this.arenaMatch(oppHome, opponent!.level, {
+          playerId,
+          home,
+          level,
+        });
+      }
+
+      case "LeaveArena": {
+        const had = this.arenaQueue.some((e) => e.playerId === playerId);
+        this.arenaQueue = this.arenaQueue.filter((e) => e.playerId !== playerId);
+        const home = had ? await this.store.playerWorld(playerId) : undefined;
+        if (had && home) {
+          await this.store.publish(home.worldId, {
+            type: "ArenaMatched",
+            worldId: home.worldId,
+            playerId,
+            queued: false,
+            opponentName: null,
+            occurredAt: new Date().toISOString(),
+          });
+        }
+        return { ok: true, events: [], deduplicated: false };
       }
     }
+  }
+
+  /** Статы героя мира: база по уровню/перкам + экипировка (issue #8: PvP). */
+  private heroStats(state: WorldState, level: number) {
+    const base = playerStats(level, state.hero.perks);
+    const equipmentIds = EQUIP_SLOTS.map((s) => state.inventory.equipment[s]).filter(
+      (id): id is string => id !== null,
+    );
+    return equipmentIds.length > 0 ? applyEquipment(base, equipmentIds) : base;
+  }
+
+  private heroName(state: WorldState): string {
+    return state.hero.perks.length > 0
+      ? `${this.theme().playerName} ★${state.hero.perks.length}`
+      : this.theme().playerName;
+  }
+
+  /**
+   * Создать аренный бой (issue #8): служебный мир-арена, герой A против
+   * героя B (или бота-спарринга). Реальный PvP: события публикуются в
+   * WS-ленты домашних миров обоих участников; бот — события в HTTP-ответ.
+   */
+  private async arenaMatch(
+    aHome: WorldState,
+    aLevel: number,
+    opponent: { playerId: string; home: WorldState; level: number } | "bot",
+  ): Promise<CommandResult> {
+    const isBot = opponent === "bot";
+    const combatId = randomUUID();
+    const seed = `arena:${combatId}`;
+    const arenaState = await this.store.createWorld(aHome.playerId, seed, "small");
+    arenaState.arena = true;
+
+    const heroA: PlayerInput = {
+      id: "player",
+      name: this.heroName(aHome),
+      level: aLevel,
+      perkIds: [...aHome.hero.perks],
+      equipmentIds: EQUIP_SLOTS.map((s) => aHome.inventory.equipment[s]).filter(
+        (id): id is string => id !== null,
+      ),
+    };
+
+    let enemy: EnemyInput;
+    if (isBot) {
+      const rng = new Rng(hashSeed(seed));
+      const tier = Math.min(3, Math.max(1, aLevel + rng.int(-1, 1))) as 1 | 2 | 3;
+      const names = this.theme().enemyNames;
+      enemy = { name: `${names[rng.int(0, names.length - 1)]!} (спарринг)`, tier };
+    } else {
+      const stats = this.heroStats(opponent.home, opponent.level);
+      enemy = {
+        name: `${this.heroName(opponent.home)} · соперник ${opponent.level} ур.`,
+        tier: 1,
+        stats,
+        abilities: [POWER_STRIKE.abilityId],
+      };
+    }
+
+    const combat = createCombat(seed, heroA, [enemy], { pvp: !isBot });
+    const entry: CombatEntry = {
+      combatId,
+      worldId: arenaState.worldId,
+      playerId: aHome.playerId,
+      eventId: null,
+      combat,
+      ...(isBot ? {} : { pvp: true, pvpPlayers: [aHome.playerId, opponent.playerId] }),
+    };
+    await this.store.createCombatEntry(entry);
+
+    if (isBot) {
+      // Спарринг: один участник — события в ответ команды достаточно.
+      const started: DomainEvent = {
+        type: "CombatStarted",
+        combatId,
+        worldId: aHome.worldId,
+        playerId: aHome.playerId,
+        state: entry.combat.phase,
+        round: entry.combat.round,
+        actors: entry.combat.actors.map((a) => toCombatActorView(a, entry.combat.round)),
+        occurredAt: new Date().toISOString(),
+      };
+      const matched: DomainEvent = {
+        type: "ArenaMatched",
+        worldId: aHome.worldId,
+        playerId: aHome.playerId,
+        queued: false,
+        opponentName: enemy.name,
+        combatId,
+        occurredAt: new Date().toISOString(),
+      };
+      return { ok: true, events: [matched, started], deduplicated: false };
+    }
+
+    // Реальный PvP: оба участника — члены мира арены; события — только в
+    // WS-ленты домашних миров (симметрично для обоих, без HTTP-дублей).
+    await this.store.addPartyMember(arenaState, opponent.playerId);
+    await this.store.persistSnapshot(arenaState);
+    const now = new Date().toISOString();
+    const actors = entry.combat.actors.map((a) => toCombatActorView(a, entry.combat.round));
+    const base = {
+      combatId,
+      state: entry.combat.phase,
+      round: entry.combat.round,
+      actors,
+      occurredAt: now,
+    };
+    await this.store.publish(aHome.worldId, {
+      type: "ArenaMatched",
+      worldId: aHome.worldId,
+      playerId: aHome.playerId,
+      queued: false,
+      opponentName: enemy.name,
+      combatId,
+      occurredAt: now,
+    });
+    await this.store.publish(aHome.worldId, {
+      type: "CombatStarted",
+      ...base,
+      worldId: aHome.worldId,
+      playerId: aHome.playerId,
+    });
+    await this.store.publish(opponent.home.worldId, {
+      type: "ArenaMatched",
+      worldId: opponent.home.worldId,
+      playerId: opponent.playerId,
+      queued: false,
+      opponentName: heroA.name,
+      combatId,
+      occurredAt: now,
+    });
+    await this.store.publish(opponent.home.worldId, {
+      type: "CombatStarted",
+      ...base,
+      worldId: opponent.home.worldId,
+      playerId: aHome.playerId,
+    });
+    return { ok: true, events: [], deduplicated: false };
   }
 
   /**
@@ -480,7 +697,8 @@ export class CommandHandler {
     return effects;
   }
 
-  /** Ход игрока + автоматические ходы врагов до очереди игрока (issue 16). */
+  /** Ход игрока + автоматические ходы врагов до очереди игрока (issue 16).
+   *  PvP-арена (issue #8): ходы строго по очереди за обоих героев. */
   private async advanceCombat(
     entry: CombatEntry,
     action: {
@@ -488,6 +706,7 @@ export class CommandHandler {
       abilityId?: string | undefined;
       targetId?: string | undefined;
     },
+    playerId: string,
   ): Promise<CommandResult> {
     const state = await this.store.get(entry.worldId);
     if (!state) return reject("combat_not_found", "мир боя не найден");
@@ -500,6 +719,36 @@ export class CommandHandler {
         : action.kind === "ability"
           ? { kind: "ability", abilityId: action.abilityId ?? "", ...target }
           : { kind: "attack", ...target };
+
+    // --- PvP-арена (issue #8): без автоходов и наград; событие — в ленты
+    // домашних миров обоих участников (HTTP-ответ намеренно пустой). ---
+    if (entry.pvp) {
+      const youActorId =
+        entry.playerId === playerId
+          ? "player"
+          : entry.pvpPlayers?.[1] === playerId
+            ? "enemy-1"
+            : undefined;
+      if (!youActorId) return reject("combat_not_found", "бой не найден");
+      const result = submitCombatAction(entry.combat, youActorId, domainAction);
+      if (!result.ok) return reject(result.code, result.message);
+      entry.combat = result.combat;
+      await this.store.saveCombatEntry(entry);
+      const event: DomainEvent = {
+        type: "CombatActionResolved",
+        combatId: entry.combatId,
+        state: entry.combat.phase,
+        actorId: youActorId,
+        log: entry.combat.log,
+        ...(result.effects.length > 0 ? { effects: result.effects } : {}),
+        occurredAt: new Date().toISOString(),
+      };
+      for (const pid of entry.pvpPlayers ?? []) {
+        const home = await this.store.playerWorld(pid);
+        if (home) await this.store.publish(home.worldId, event);
+      }
+      return { ok: true, events: [], deduplicated: false };
+    }
 
     // На всякий случай догоняем очередь (инициатива могла быть у врага).
     const catchupEffects = this.runEnemyTurns(entry);

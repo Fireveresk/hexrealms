@@ -34,8 +34,9 @@ export function toCombatActorView(actor: Combatant, round: number): CombatActorV
   };
 }
 
-/** Проекция активного боя (GET /v1/combats/:id). */
-export function buildCombatView(entry: CombatEntry): CombatView {
+/** Проекция активного боя (GET /v1/combats/:id). youActorId — актор
+ *  запрашивающего игрока в PvP (issue #8); в PvE не передаётся. */
+export function buildCombatView(entry: CombatEntry, youActorId?: string): CombatView {
   const { combat } = entry;
   return {
     combatId: entry.combatId,
@@ -45,5 +46,7 @@ export function buildCombatView(entry: CombatEntry): CombatView {
     actors: combat.actors.map((a) => toCombatActorView(a, combat.round)),
     currentActorId: currentActor(combat)?.id ?? null,
     log: combat.log,
+    ...(entry.pvp ? { pvp: true } : {}),
+    ...(youActorId ? { youActorId } : {}),
   };
 }

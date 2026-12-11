@@ -51,6 +51,8 @@ export interface Combat {
   log: string[];
   seed: number;
   actionCount: number;
+  /** PvP-арена (issue #8): оба бойца — герои игроков, ходы строго по очереди. */
+  pvp?: boolean;
 }
 
 export type CombatAction =
@@ -124,13 +126,25 @@ export interface PlayerInput {
   /** Экипированные предметы (issue 5): модификаторы поверх базы и перков. */
   equipmentIds?: string[];
 }
-export interface EnemyInput { name: string; tier: 1 | 2 | 3 }
+export interface EnemyInput {
+  name: string;
+  tier: 1 | 2 | 3;
+  /** PvP (issue #8): кастомные статы героя-оппонента вместо monster-таблицы. */
+  stats?: { maxHp: number; attack: number; defense: number; speed: number };
+  /** PvP: умения оппонента (по умолчанию у монстров пусто). */
+  abilities?: string[];
+}
 
 /** POWER_STRIKE: множитель урона и перезарядка в раундах. */
 export const POWER_STRIKE = { abilityId: "power_strike", multiplier: 1.6, cooldownRounds: 3 };
 const POISON = { chance: 0.35, power: 2, rounds: 3 };
 
-export function createCombat(seed: string, player: PlayerInput, enemies: EnemyInput[]): Combat {
+export function createCombat(
+  seed: string,
+  player: PlayerInput,
+  enemies: EnemyInput[],
+  opts: { pvp?: boolean } = {},
+): Combat {
   const base = playerStats(player.level, player.perkIds ?? []);
   const p = player.equipmentIds?.length ? applyEquipment(base, player.equipmentIds) : base;
   const playerCombatant: Combatant = {
@@ -148,7 +162,7 @@ export function createCombat(seed: string, player: PlayerInput, enemies: EnemyIn
     statusEffects: [],
   };
   const enemyCombatants: Combatant[] = enemies.map((e, i) => {
-    const s = enemyStats(e.tier);
+    const s = e.stats ?? enemyStats(e.tier);
     return {
       id: `enemy-${i + 1}`,
       name: e.name,
@@ -158,9 +172,9 @@ export function createCombat(seed: string, player: PlayerInput, enemies: EnemyIn
       attack: s.attack,
       defense: s.defense,
       speed: s.speed,
-      abilities: [],
+      abilities: e.abilities ? [...e.abilities] : [],
       cooldowns: {},
-      poisonOnHit: e.tier >= 2,
+      poisonOnHit: e.tier >= 2 && !e.stats,
       statusEffects: [],
     };
   });
@@ -187,6 +201,7 @@ export function createCombat(seed: string, player: PlayerInput, enemies: EnemyIn
     ],
     seed: hashSeed(seed),
     actionCount: 0,
+    ...(opts.pvp ? { pvp: true } : {}),
   };
   combat.phase = "round_started";
   combat.phase = "actor_turn";
@@ -232,7 +247,8 @@ export function submitAction(combat: Combat, actorId: string, action: CombatActi
 
   // --- Действие ---
   if (action.kind === "retreat") {
-    if (actor.side !== "player") {
+    // Монстры не отступают; в PvP (issue #8) отступить может любой герой.
+    if (actor.side !== "player" && !combat.pvp) {
       return { ok: false, code: "invalid_state_transition", message: "монстры не отступают" };
     }
     next.phase = "retreat";

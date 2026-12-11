@@ -64,6 +64,9 @@ export interface WorldSnapshot {
     | undefined;
   /** Сколько событий журнала уже учтено в снапшоте. */
   eventCount: number;
+  /** Аренный мир (issue #8): не показывается в «моих мирах», не считается
+   *  домашним для playerWorld/ленты PvP. */
+  arena?: boolean | undefined;
 }
 
 /**
@@ -80,6 +83,10 @@ export interface CombatSnapshot {
   combat: Combat;
   /** Множитель наград (issue 6): данж ×2, мини-босс ×3; по умолчанию 1. */
   rewardsMultiplier?: number | undefined;
+  /** PvP-арена (issue #8): бой героев двух игроков, ходы по очереди. */
+  pvp?: boolean | undefined;
+  /** PvP: playerId участников в порядке акторов ("player", "enemy-1"). */
+  pvpPlayers?: string[] | undefined;
 }
 
 export interface Persistence {

@@ -1,7 +1,7 @@
 /**
  * Экраны входа/регистрации/меню/выбора мира (issue #7): полный путь
  * регистрация → меню → одиночная игра → новый мир → карта.
- * Сетевой/кампания — заглушки с заметкой об issues #8/#12.
+ * Сетевой режим открывает арену PvP (issue #8), кампания — заглушка #12.
  */
 import { expect, test } from "playwright/test";
 
@@ -22,9 +22,11 @@ test("регистрация через UI → меню → одиночный �
   // Меню режимов.
   await expect(page.getByTestId("menu-screen")).toBeVisible();
 
-  // Заглушки сетевого/кампании с заметкой.
+  // Сетевой режим → арена PvP (issue #8); кампания — заметка об issue #12.
   await page.getByTestId("menu-network").click();
-  await expect(page.getByTestId("menu-notice")).toContainText("PvP");
+  await expect(page.getByTestId("arena-screen")).toBeVisible();
+  await page.getByTestId("arena-back").click();
+  await expect(page.getByTestId("menu-screen")).toBeVisible();
   await page.getByTestId("menu-campaign").click();
   await expect(page.getByTestId("menu-notice")).toContainText("Кампания");
 

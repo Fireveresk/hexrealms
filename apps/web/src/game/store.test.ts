@@ -406,15 +406,22 @@ describe("combatFx: эффекты боя для анимаций (GH #1)", () =
     expect(store.getSnapshot().screen).toBe("menu");
   });
 
-  it("issue #7: selectMode('single') открывает список миров, прочие — заметку", async () => {
+  it("issue #7: selectMode('single') открывает список миров, кампания — заметку", async () => {
     await store.init();
     store.showMenu();
-    store.selectMode("network");
-    expect(store.getSnapshot().notice).toContain("PvP");
+    store.selectMode("campaign");
+    expect(store.getSnapshot().notice).toContain("Кампания");
     store.selectMode("single");
     await new Promise((r) => setTimeout(r, 0));
     expect(store.getSnapshot().screen).toBe("worlds");
     expect(store.getSnapshot().worlds).toEqual([]);
+  });
+
+  it("issue #8: selectMode('network') открывает экран арены", async () => {
+    await store.init();
+    store.showMenu();
+    store.selectMode("network");
+    expect(store.getSnapshot().screen).toBe("arena");
   });
 
   it("issue #7: selectWorld сохраняет мир и подключает игру", async () => {
@@ -431,5 +438,89 @@ describe("combatFx: эффекты боя для анимаций (GH #1)", () =
     expect(store.getSnapshot().screen).toBe("auth");
     expect(localStorage.getItem("hexrealms.token")).toBeNull();
     expect(localStorage.getItem("hexrealms.worldId")).toBeNull();
+  });
+});
+
+describe("PvP-арена (issue #8)", () => {
+  let api: FakeApi;
+  let store: GameStore;
+
+  beforeEach(() => {
+    fakeStorage();
+    api = new FakeApi();
+    store = createGameStore({ api });
+  });
+
+  const arenaEvent = (queued: boolean, opponentName: string | null): DomainEvent => ({
+    type: "ArenaMatched",
+    worldId: WORLD_ID,
+    playerId: "00000000-0000-0000-0000-000000000000",
+    queued,
+    opponentName,
+    occurredAt: new Date().toISOString(),
+  });
+
+  it("ArenaMatched queued → статус очереди; пара → соперник; без пары → idle", async () => {
+    await store.dispatchServerEvent(arenaEvent(true, null));
+    expect(store.getSnapshot().arena).toEqual({ status: "queued", opponent: null });
+    await store.dispatchServerEvent(arenaEvent(false, "Соперник 2 ур."));
+    expect(store.getSnapshot().arena).toEqual({ status: "matched", opponent: "Соперник 2 ур." });
+    await store.dispatchServerEvent(arenaEvent(false, null));
+    expect(store.getSnapshot().arena).toEqual({ status: "idle", opponent: null });
+  });
+
+  it("CombatStarted PvP открывает бой (youActorId из проекции)", async () => {
+    await store.init();
+    api.combatView = makeCombat({ pvp: true, youActorId: "player" });
+    await store.dispatchServerEvent({
+      type: "CombatStarted",
+      combatId: COMBAT_ID,
+      worldId: WORLD_ID,
+      playerId: "00000000-0000-0000-0000-000000000000",
+      state: "actor_turn",
+      round: 1,
+      actors: [],
+      occurredAt: new Date().toISOString(),
+    });
+    expect(store.getSnapshot().screen).toBe("battle");
+    expect(store.getSnapshot().combat?.pvp).toBe(true);
+  });
+
+  it("joinArena без мира создаёт мир автоматически и шлёт JoinArena", async () => {
+    await store.joinArena(false);
+    expect(api.created).toHaveLength(1);
+    const join = api.commands.find((c) => c.type === "JoinArena");
+    expect(join).toBeDefined();
+    expect(store.getSnapshot().screen).toBe("arena");
+  });
+
+  it("joinArena с ботом шлёт allowBot; leaveArena — LeaveArena и сброс статуса", async () => {
+    await store.init();
+    await store.joinArena(true);
+    const join = api.commands.find((c) => c.type === "JoinArena");
+    expect(join && join.type === "JoinArena" && join.allowBot).toBe(true);
+    await store.leaveArena();
+    expect(api.commands.some((c) => c.type === "LeaveArena")).toBe(true);
+    expect(store.getSnapshot().arena.status).toBe("idle");
+  });
+
+  it("closeCombat после PvP сбрасывает арену и возвращает на карту", async () => {
+    await store.init();
+    api.combatView = makeCombat({ pvp: true, youActorId: "player", state: "victory" });
+    await store.dispatchServerEvent({
+      type: "CombatStarted",
+      combatId: COMBAT_ID,
+      worldId: WORLD_ID,
+      playerId: "00000000-0000-0000-0000-000000000000",
+      state: "victory",
+      round: 3,
+      actors: [],
+      occurredAt: new Date().toISOString(),
+    });
+    store.closeCombat();
+    const s = store.getSnapshot();
+    expect(s.screen).toBe("map");
+    expect(s.combat).toBeNull();
+    expect(s.arena).toEqual({ status: "idle", opponent: null });
   });
 });

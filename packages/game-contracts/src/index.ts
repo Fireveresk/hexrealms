@@ -176,6 +176,26 @@ export const UseItemCommandSchema = z
   .strict();
 export type UseItemCommand = z.infer<typeof UseItemCommandSchema>;
 
+/** Встать в очередь арены (issue #8): дружеский PvP 1v1 по уровню. */
+export const JoinArenaCommandSchema = z
+  .object({
+    type: z.literal("JoinArena"),
+    commandId: z.string().uuid().optional(),
+    /** Нет пары за 15 с — клиент повторит с ботом-спаррингом. */
+    allowBot: z.boolean().optional(),
+  })
+  .strict();
+export type JoinArenaCommand = z.infer<typeof JoinArenaCommandSchema>;
+
+/** Покинуть очередь арены (issue #8). */
+export const LeaveArenaCommandSchema = z
+  .object({
+    type: z.literal("LeaveArena"),
+    commandId: z.string().uuid().optional(),
+  })
+  .strict();
+export type LeaveArenaCommand = z.infer<typeof LeaveArenaCommandSchema>;
+
 export const CommandSchema = z.discriminatedUnion("type", [
   CreateWorldCommandSchema,
   MoveToCommandSchema,
@@ -188,6 +208,8 @@ export const CommandSchema = z.discriminatedUnion("type", [
   EquipItemCommandSchema,
   UnequipItemCommandSchema,
   UseItemCommandSchema,
+  JoinArenaCommandSchema,
+  LeaveArenaCommandSchema,
 ]);
 export type Command = z.infer<typeof CommandSchema>;
 
@@ -349,6 +371,10 @@ export const CombatViewSchema = z
     actors: z.array(CombatActorViewSchema),
     currentActorId: z.string().nullable(),
     log: z.array(z.string()),
+    /** PvP-арена (issue #8): бой за героев двух игроков. */
+    pvp: z.boolean().optional(),
+    /** Актор запрашивающего игрока в PvP ("player" или "enemy-1"). */
+    youActorId: z.string().optional(),
   })
   .strict();
 export type CombatView = z.infer<typeof CombatViewSchema>;
@@ -483,6 +509,21 @@ export const ItemUsedEventSchema = z
   .strict();
 export type ItemUsedEvent = z.infer<typeof ItemUsedEventSchema>;
 
+/** Подбор на арене (issue #8): queued=true — в очереди; иначе пара найдена
+ *  (opponentName) либо поиск отменён (opponentName=null, queued=false). */
+export const ArenaMatchedEventSchema = z
+  .object({
+    type: z.literal("ArenaMatched"),
+    worldId: z.string().uuid(),
+    playerId: z.string().uuid(),
+    queued: z.boolean(),
+    opponentName: z.string().nullable(),
+    combatId: z.string().uuid().optional(),
+    occurredAt: z.string(),
+  })
+  .strict();
+export type ArenaMatchedEvent = z.infer<typeof ArenaMatchedEventSchema>;
+
 export const DomainEventSchema = z.discriminatedUnion("type", [
   WorldCreatedEventSchema,
   HexEnteredEventSchema,
@@ -498,6 +539,7 @@ export const DomainEventSchema = z.discriminatedUnion("type", [
   ItemEquippedEventSchema,
   ItemUnequippedEventSchema,
   ItemUsedEventSchema,
+  ArenaMatchedEventSchema,
 ]);
 export type DomainEvent = z.infer<typeof DomainEventSchema>;
 

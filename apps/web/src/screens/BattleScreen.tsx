@@ -111,7 +111,17 @@ export function BattleScreen() {
   }
 
   const terminal = combat.state === "victory" || combat.state === "defeat" || combat.state === "retreat";
-  const player = combat.actors.find((a) => a.side === "player");
+  // PvP (issue #8): актор запросившего игрока — youActorId ("player" в PvE).
+  const yourActorId = combat.youActorId ?? "player";
+  const you = combat.actors.find((a) => a.id === yourActorId);
+  // В PvE ходит всегда игрок после автоходов врагов; в PvP — строго по очереди.
+  const yourTurn = !combat.pvp || combat.currentActorId === yourActorId;
+  const youWon =
+    combat.state === "victory"
+      ? you?.side === "player"
+      : combat.state === "defeat"
+        ? you?.side === "enemy"
+        : false;
 
   // Анимации последнего действия (GH #1): только свежий ответ сервера —
   // по совпадению ключа с длиной лога, иначе твины перезапускались бы
@@ -131,11 +141,20 @@ export function BattleScreen() {
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-3 p-3 overflow-y-auto" data-testid="battle-screen">
       <div className="flex items-center justify-between">
-        <h2 className="text-base font-semibold">Бой · раунд {combat.round}</h2>
+        <h2 className="text-base font-semibold">
+          {combat.pvp ? "PvP-поединок" : "Бой"} · раунд {combat.round}
+        </h2>
         <span className="rounded-full bg-slate-800 px-3 py-1 text-xs">
           {STATE_LABELS[combat.state] ?? combat.state}
         </span>
       </div>
+
+      {/* PvP (issue #8): чужая очередь — ждём ход соперника. */}
+      {combat.pvp && !terminal && !yourTurn && (
+        <p className="rounded-lg border border-amber-900/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-200" data-testid="opponent-turn">
+          Ход соперника — ждите…
+        </p>
+      )}
 
       {/* Баффы игрока (issue 7): усиления и экипировка, действующие в бою. */}
       {buffSummary && (
@@ -149,11 +168,13 @@ export function BattleScreen() {
           const isLunging = lungingSources.has(actor.id);
           const lungeX = actor.side === "player" ? 14 : -14;
           const floaters = floatersByTarget.get(actor.id) ?? [];
+          // PvP: оба бойца — герои, спрайт «hero» у обоих (issue #8).
+          const spriteSide = combat.pvp ? "player" : actor.side;
           const avatarLayers =
-            actor.side === "player" && view
+            (actor.side === "player" || (combat.pvp && actor.id === yourActorId)) && view
               ? playerAvatarLayers(theme, view.inventory.equipment)
-              : actorAvatarSrc(theme, actor.side, actor.maxHp)
-                ? [actorAvatarSrc(theme, actor.side, actor.maxHp)!]
+              : actorAvatarSrc(theme, spriteSide, actor.maxHp)
+                ? [actorAvatarSrc(theme, spriteSide, actor.maxHp)!]
                 : null;
           return (
             <div
@@ -188,7 +209,7 @@ export function BattleScreen() {
                     </span>
                   )}
                   {actor.name}
-                  {actor.side === "player" ? " (вы)" : ""}
+                  {actor.id === yourActorId ? " (вы)" : ""}
                 </span>
                 <span className="tabular-nums">
                   {actor.hp} / {actor.maxHp}
@@ -219,7 +240,15 @@ export function BattleScreen() {
           className="rounded-lg border border-slate-700 bg-slate-900/70 p-3 flex flex-col gap-2"
           data-testid="combat-result"
         >
-          <p className="text-sm font-semibold">{OUTCOME_TITLES[combat.state] ?? combat.state}</p>
+          <p className="text-sm font-semibold" data-testid="combat-outcome">
+            {combat.pvp
+              ? combat.state === "retreat"
+                ? "Отступление из поединка"
+                : youWon
+                  ? "Победа в поединке! Соперник повержен"
+                  : "Поражение в поединке…"
+              : (OUTCOME_TITLES[combat.state] ?? combat.state)}
+          </p>
           {perkOptions.length > 0 && (
             <div className="flex flex-col gap-1.5 fx-pop" data-testid="perk-choice">
               <p className="text-xs text-emerald-300">Новый уровень — выберите усиление:</p>
@@ -262,17 +291,18 @@ export function BattleScreen() {
           <div className="flex gap-2">
             <button
               type="button"
-              className="flex-1 rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white active:bg-amber-700"
+              disabled={!yourTurn}
+              className="flex-1 rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white active:bg-amber-700 disabled:opacity-40"
               onClick={() => void gameStore.attack()}
               data-testid="attack-button"
             >
               Атака
             </button>
-            {player?.abilities.map((ability) => (
+            {you?.abilities.map((ability) => (
               <button
                 key={ability.abilityId}
                 type="button"
-                disabled={ability.remainingRounds > 0}
+                disabled={ability.remainingRounds > 0 || !yourTurn}
                 className="flex-1 rounded-lg bg-violet-700 px-4 py-2 text-sm font-medium text-white active:bg-violet-800 disabled:opacity-40"
                 onClick={() => void gameStore.useAbility(ability.abilityId)}
                 data-testid={`ability-${ability.abilityId}`}
@@ -285,7 +315,8 @@ export function BattleScreen() {
           </div>
           <button
             type="button"
-            className="rounded-lg bg-slate-700 px-4 py-2 text-sm font-medium text-slate-200 active:bg-slate-600"
+            disabled={!yourTurn}
+            className="rounded-lg bg-slate-700 px-4 py-2 text-sm font-medium text-slate-200 active:bg-slate-600 disabled:opacity-40"
             onClick={() => {
               playSound("click");
               void gameStore.retreat();
@@ -303,7 +334,7 @@ export function BattleScreen() {
                 <button
                   key={item!.id}
                   type="button"
-                  disabled={player ? player.hp >= player.maxHp : true}
+                  disabled={!yourTurn || (you ? you.hp >= you.maxHp : true)}
                   className="rounded-lg bg-emerald-800 px-4 py-2 text-sm font-medium text-white active:bg-emerald-700 disabled:opacity-40"
                   onClick={() => void gameStore.useItem(item!.id)}
                   data-testid={`potion-${item!.id}`}

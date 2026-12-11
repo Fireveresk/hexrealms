@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  EQUIP_SLOTS,
   generateWorld,
   itemById,
   type WorldEventKind,
@@ -159,6 +160,11 @@ describe("инвентарь (issue 5)", () => {
     if (r.ok) expect(r.events.some((e) => e.type === "ItemUnequipped")).toBe(true);
     expect(ctx.state.inventory.equipment[slot]).toBeFalsy();
     expect(ctx.state.inventory.items).toContain(itemId);
+    // Регрессия: слот обнуляется в null, а не удаляется — иначе клиентская
+    // Zod-схема (все 9 ключей обязательны) роняет parse view после снятия.
+    expect(Object.keys(ctx.state.inventory.equipment).sort()).toEqual(
+      EQUIP_SLOTS.toSorted(),
+    );
 
     // Replay: слот остался пустым.
     const store2 = new WorldStore(ctx.persistence);

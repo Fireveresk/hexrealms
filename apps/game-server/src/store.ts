@@ -487,7 +487,9 @@ export class WorldStore {
 
   /** Снять предмет со слота (правка приёмки MVP); эмитит ItemUnequipped. */
   async unequipItem(state: WorldState, slot: EquipSlot): Promise<void> {
-    delete state.inventory.equipment[slot];
+    // Важно: null, а не delete — клиентская Zod-схема требует все 9 ключей,
+    // удалённый ключ роняет WorldViewSchema.parse и экран зависает.
+    state.inventory.equipment[slot] = null;
     await this.emit(state.worldId, {
       type: "ItemUnequipped",
       worldId: state.worldId,
@@ -693,7 +695,7 @@ function applyEvent(state: WorldState, event: DomainEvent): void {
       state.inventory.equipment[event.slot] = event.itemId;
       break;
     case "ItemUnequipped":
-      delete state.inventory.equipment[event.slot];
+      state.inventory.equipment[event.slot] = null;
       break;
     case "ItemUsed":
       state.inventory.items = state.inventory.items.filter((i) => i !== event.itemId);

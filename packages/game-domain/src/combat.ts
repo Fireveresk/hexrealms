@@ -60,8 +60,31 @@ export type CombatAction =
 
 export type CombatErrorCode = "not_your_turn" | "invalid_state_transition" | "unknown_ability" | "target_not_found";
 
+/**
+ * Структурированный эффект действия (фаза 3, GH #1/#6): анимации и звук
+ * боя не должны парсить строки лога. Накапливается движком за одно
+ * действие (прямой урон + тики яда на границе раунда внутри хода).
+ */
+export interface CombatEffect {
+  kind: "damage";
+  /** Кто нанёс (для яда — сам отравленный). */
+  sourceId: string;
+  targetId: string;
+  amount: number;
+  /** Цель убита этим ударом (hp стал 0). */
+  killed: boolean;
+  abilityId?: string | undefined;
+  /** Урон от яда (тик статус-эффекта, не удар). */
+  poison?: boolean | undefined;
+}
+
 export type CombatResult =
-  | { ok: true; combat: Combat; outcome: "continues" | "victory" | "defeat" | "retreat" }
+  | {
+      ok: true;
+      combat: Combat;
+      outcome: "continues" | "victory" | "defeat" | "retreat";
+      effects: CombatEffect[];
+    }
   | { ok: false; code: CombatErrorCode; message: string };
 
 // --- Прогрессия персонажа и монстры (минимум для PvE MVP) ---
@@ -205,6 +228,7 @@ export function submitAction(combat: Combat, actorId: string, action: CombatActi
   next.actionCount += 1;
   const rng = new Rng(next.seed + next.actionCount);
   next.phase = "actor_turn";
+  const effects: CombatEffect[] = [];
 
   // --- Действие ---
   if (action.kind === "retreat") {
@@ -213,7 +237,7 @@ export function submitAction(combat: Combat, actorId: string, action: CombatActi
     }
     next.phase = "retreat";
     pushLog(next, `${actor.name} отступает из боя`);
-    return { ok: true, combat: next, outcome: "retreat" };
+    return { ok: true, combat: next, outcome: "retreat", effects };
   }
 
   // Цель по умолчанию: ближайший по HP живой противник противоположной стороны.
@@ -249,6 +273,14 @@ export function submitAction(combat: Combat, actorId: string, action: CombatActi
   const damage = Math.max(1, Math.floor(base - target.defense / 2));
   const t = next.actors.find((a) => a.id === target.id)!;
   t.hp = Math.max(0, t.hp - damage);
+  effects.push({
+    kind: "damage",
+    sourceId: actor.id,
+    targetId: target.id,
+    amount: damage,
+    killed: t.hp === 0,
+    ...(action.kind === "ability" ? { abilityId: action.abilityId } : {}),
+  });
   pushLog(
     next,
     `${actor.name} бьёт ${target.name}: ${damage} урона (${Math.max(0, t.hp)}/${t.maxHp} HP)`,
@@ -271,28 +303,28 @@ export function submitAction(combat: Combat, actorId: string, action: CombatActi
   if (enemiesAlive === 0) {
     next.phase = "victory";
     pushLog(next, "Победа! Все враги повержены");
-    return { ok: true, combat: next, outcome: "victory" };
+    return { ok: true, combat: next, outcome: "victory", effects };
   }
 
-  advanceTurn(next, rng);
+  advanceTurn(next, rng, effects);
   const after = livingPlayers(next).length;
   if (after === 0) {
     next.phase = "defeat";
     pushLog(next, "Поражение…");
-    return { ok: true, combat: next, outcome: "defeat" };
+    return { ok: true, combat: next, outcome: "defeat", effects };
   }
-  return { ok: true, combat: next, outcome: "continues" };
+  return { ok: true, combat: next, outcome: "continues", effects };
 }
 
 /** Переход хода: пропуск павших, на круге — тики яда и новый раунд. */
-function advanceTurn(combat: Combat, rng: Rng): void {
+function advanceTurn(combat: Combat, rng: Rng, effects: CombatEffect[]): void {
   combat.phase = "action_resolved";
   let guard = 0;
   do {
     combat.turnIndex = (combat.turnIndex + 1) % combat.turnOrder.length;
     if (combat.turnIndex === 0) {
       combat.phase = "round_end";
-      tickStatusEffects(combat);
+      tickStatusEffects(combat, effects);
       combat.round += 1;
       combat.phase = "round_started";
     }
@@ -305,11 +337,19 @@ function advanceTurn(combat: Combat, rng: Rng): void {
   void rng;
 }
 
-function tickStatusEffects(combat: Combat): void {
+function tickStatusEffects(combat: Combat, effects: CombatEffect[]): void {
   for (const actor of combat.actors) {
     for (const effect of actor.statusEffects) {
       if (effect.kind === "poison" && actor.hp > 0) {
         actor.hp = Math.max(0, actor.hp - effect.power);
+        effects.push({
+          kind: "damage",
+          sourceId: actor.id,
+          targetId: actor.id,
+          amount: effect.power,
+          killed: actor.hp === 0,
+          poison: true,
+        });
         pushLog(combat, `${actor.name} получает ${effect.power} урона от яда`);
       }
       effect.remainingRounds -= 1;

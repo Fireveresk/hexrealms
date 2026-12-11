@@ -1,9 +1,11 @@
 /**
- * Экран боя (issues 17/19): актёры с HP и подсветкой урона, выбор действия
- * (атака / умение с перезарядкой / отступление), лог, панель результата
- * с наградами и возвратом на карту. Полноценные анимации — фаза 3.
+ * Экран боя (issues 17/19, GH #1 — анимации фазы 3): актёры с HP,
+ * анимированными выпадом атакующего, вылетом урона и гашением павших;
+ * выбор действия (атака / умение / отступление), лог, панель результата
+ * с наградами и возвратом на карту. Анимации — CSS-твины по структурированным
+ * эффектам события CombatActionResolved (без парсинга строк лога).
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { PERKS, itemById, perkById } from "@hexrealms/game-domain";
 import { gameStore, useGameStore } from "../game/store.js";
 import { theme } from "../content.js";
@@ -23,7 +25,7 @@ const OUTCOME_TITLES: Record<string, string> = {
 };
 
 export function BattleScreen() {
-  const { combat, lastCombatRewards, view } = useGameStore();
+  const { combat, lastCombatRewards, view, combatFx } = useGameStore();
   // Левел-ап (issue 4): пока ждёт выбор усиления — показываем варианты.
   const perkOptions = view?.hero.pendingPerkChoice
     ? PERKS.filter((p) => !view.hero.perks.includes(p.id))
@@ -79,6 +81,21 @@ export function BattleScreen() {
   const terminal = combat.state === "victory" || combat.state === "defeat" || combat.state === "retreat";
   const player = combat.actors.find((a) => a.side === "player");
 
+  // Анимации последнего действия (GH #1): только свежий ответ сервера —
+  // по совпадению ключа с длиной лога, иначе твины перезапускались бы
+  // при любом перерендере.
+  const fx =
+    combatFx && combatFx.combatId === combat.combatId && combatFx.logLength === combat.log.length
+      ? combatFx
+      : null;
+  const lungingSources = new Set(fx?.effects.map((e) => e.sourceId) ?? []);
+  const floatersByTarget = new Map<string, number[]>();
+  for (const e of fx?.effects ?? []) {
+    const list = floatersByTarget.get(e.targetId) ?? [];
+    list.push(e.amount);
+    floatersByTarget.set(e.targetId, list);
+  }
+
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-3 p-3 overflow-y-auto" data-testid="battle-screen">
       <div className="flex items-center justify-between">
@@ -96,35 +113,50 @@ export function BattleScreen() {
       )}
 
       <div className="grid grid-cols-1 gap-2">
-        {combat.actors.map((actor) => (
-          <div
-            key={actor.id}
-            className={`rounded-lg border px-3 py-2 ${
-              actor.side === "player"
-                ? "border-sky-800 bg-sky-950/40"
-                : "border-rose-900 bg-rose-950/30"
-            } ${combat.currentActorId === actor.id ? "ring-2 ring-amber-400/70" : ""} ${
-              flash[actor.id] === combat.log.length ? "hp-flash" : ""
-            }`}
-            data-testid={`actor-${actor.id}`}
-          >
-            <div className="flex justify-between text-sm">
-              <span>
-                {actor.name}
-                {actor.side === "player" ? " (вы)" : ""}
-              </span>
-              <span className="tabular-nums">
-                {actor.hp} / {actor.maxHp}
-              </span>
+        {combat.actors.map((actor) => {
+          const isLunging = lungingSources.has(actor.id);
+          const lungeX = actor.side === "player" ? 14 : -14;
+          const floaters = floatersByTarget.get(actor.id) ?? [];
+          return (
+            <div
+              key={actor.id}
+              className={`relative rounded-lg border px-3 py-2 ${
+                actor.side === "player"
+                  ? "border-sky-800 bg-sky-950/40"
+                  : "border-rose-900 bg-rose-950/30"
+              } ${combat.currentActorId === actor.id ? "ring-2 ring-amber-400/70" : ""} ${
+                flash[actor.id] === combat.log.length ? "hp-flash" : ""
+              } ${isLunging ? "fx-lunge" : ""} ${actor.hp === 0 ? "fx-dead" : ""}`}
+              style={isLunging ? ({ "--fx-lunge-x": `${lungeX}px` } as CSSProperties) : undefined}
+              data-testid={`actor-${actor.id}`}
+            >
+              <div className="flex justify-between text-sm">
+                <span>
+                  {actor.name}
+                  {actor.side === "player" ? " (вы)" : ""}
+                </span>
+                <span className="tabular-nums">
+                  {actor.hp} / {actor.maxHp}
+                </span>
+              </div>
+              <div className="mt-1 h-2 rounded bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full ${actor.side === "player" ? "bg-sky-500" : "bg-rose-500"}`}
+                  style={{ width: `${Math.max(0, (actor.hp / actor.maxHp) * 100)}%` }}
+                />
+              </div>
+              {/* Вылет урона (GH #1): по одному числу на эффект цели. */}
+              {floaters.map((amount, i) => (
+                <span
+                  key={`${combat.log.length}-${i}`}
+                  className="fx-damage-float pointer-events-none absolute left-1/2 top-0 text-base font-bold text-amber-300 drop-shadow"
+                >
+                  −{amount}
+                </span>
+              ))}
             </div>
-            <div className="mt-1 h-2 rounded bg-slate-800 overflow-hidden">
-              <div
-                className={`h-full ${actor.side === "player" ? "bg-sky-500" : "bg-rose-500"}`}
-                style={{ width: `${Math.max(0, (actor.hp / actor.maxHp) * 100)}%` }}
-              />
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {terminal ? (
@@ -134,7 +166,7 @@ export function BattleScreen() {
         >
           <p className="text-sm font-semibold">{OUTCOME_TITLES[combat.state] ?? combat.state}</p>
           {perkOptions.length > 0 && (
-            <div className="flex flex-col gap-1.5" data-testid="perk-choice">
+            <div className="flex flex-col gap-1.5 fx-pop" data-testid="perk-choice">
               <p className="text-xs text-emerald-300">Новый уровень — выберите усиление:</p>
               {perkOptions.map((perk) => (
                 <button
@@ -150,7 +182,11 @@ export function BattleScreen() {
             </div>
           )}
           {combat.state === "victory" && lastCombatRewards && (
-            <p className="text-xs text-amber-300" data-testid="combat-rewards">
+            <p
+              key={`${combat.combatId}-${combat.log.length}`}
+              className="fx-pop text-xs text-amber-300"
+              data-testid="combat-rewards"
+            >
               Награды: +{lastCombatRewards.gold} золота, +{lastCombatRewards.experience} опыта
             </p>
           )}

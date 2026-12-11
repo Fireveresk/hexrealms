@@ -167,3 +167,76 @@ describe("combat: действия", () => {
     expect(combat.log[0]).toContain("Бой начался");
   });
 });
+
+describe("combat: структурированные эффекты (GH #1)", () => {
+  it("атака возвращает эффект урона: источник, цель, сумма", () => {
+    const c = createCombat("fx-seed-1", HERO, [{ name: "Крыса", tier: 1 }]);
+    const result = submitAction(c, "player", { kind: "attack" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.effects.length).toBe(1);
+    const fx = result.effects[0]!;
+    expect(fx.kind).toBe("damage");
+    expect(fx.sourceId).toBe("player");
+    expect(fx.targetId).toBe("enemy-1");
+    expect(fx.amount).toBeGreaterThan(0);
+    expect(fx.killed).toBe(result.combat.actors.find((a) => a.id === "enemy-1")!.hp === 0);
+  });
+
+  it("убийственный удар помечает killed, умение — abilityId", () => {
+    // Много героев-уровней против крысы: добиваем autoPlay до победы.
+    const c = createCombat("fx-seed-2", { id: "player", name: "Герой", level: 5 }, [
+      { name: "Крыса", tier: 1 },
+    ]);
+    let combat = c;
+    let sawKill = false;
+    let sawAbility = false;
+    for (let i = 0; i < 20 && !isTerminal(combat.phase); i++) {
+      const actor = currentActor(combat)!;
+      const useAbility = actor.side === "player" && !sawAbility;
+      const result = submitAction(
+        combat,
+        actor.id,
+        useAbility ? { kind: "ability", abilityId: POWER_STRIKE.abilityId } : { kind: "attack" },
+      );
+      if (!result.ok) throw new Error(`unexpected: ${result.code}`);
+      sawKill = sawKill || result.effects.some((e) => e.killed);
+      sawAbility = sawAbility || result.effects.some((e) => e.abilityId === POWER_STRIKE.abilityId);
+      combat = result.combat;
+    }
+    expect(sawKill).toBe(true);
+    expect(sawAbility).toBe(true);
+  });
+
+  it("тик яда на границе раунда — эффект с poison: true", () => {
+    // Яд есть у монстров 2+ тира: их атака по герою может отравить.
+    // Семя подобрано так, чтобы отравление случилось; проверяем, что
+    // эффекты яда (self-damage) возникают, а прямые удары их не помечают.
+    let sawPoison = false;
+    let sawPlain = false;
+    for (let s = 0; s < 30 && !sawPoison; s++) {
+      const c = createCombat(`fx-poison-${s}`, HERO, [{ name: "Змея", tier: 2 }]);
+      let combat = c;
+      for (let i = 0; i < 30 && !isTerminal(combat.phase); i++) {
+        const actor = currentActor(combat)!;
+        const result = submitAction(combat, actor.id, { kind: "attack" });
+        if (!result.ok) break;
+        for (const e of result.effects) {
+          if (e.poison === true) sawPoison = true;
+          if (e.poison !== true && e.sourceId === "player") sawPlain = true;
+        }
+        combat = result.combat;
+      }
+    }
+    expect(sawPoison).toBe(true);
+    expect(sawPlain).toBe(true);
+  });
+
+  it("отступление возвращает пустые эффекты", () => {
+    const c = createCombat("fx-retreat", HERO, [{ name: "Крыса", tier: 1 }]);
+    const result = submitAction(c, "player", { kind: "retreat" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.effects).toEqual([]);
+  });
+});

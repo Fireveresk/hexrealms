@@ -27,6 +27,7 @@ import {
   hexDistance,
   findPath,
   type CombatAction,
+  type CombatEffect,
 } from "@hexrealms/game-domain";
 
 /** Радиус агро мобов данжа (issue 6): мобы в радиусе идут к игроку. */
@@ -409,8 +410,10 @@ export class CommandHandler {
     return { ok: true, events: [started], deduplicated: false };
   }
 
-  /** Ходы врагов до очереди игрока или терминальной фазы (guard от цикла). */
-  private runEnemyTurns(entry: CombatEntry): void {
+  /** Ходы врагов до очереди игрока или терминальной фазы (guard от цикла).
+   *  Возвращает накопленные эффекты (GH #1: анимации/звук без парсинга лога). */
+  private runEnemyTurns(entry: CombatEntry): CombatEffect[] {
+    const effects: CombatEffect[] = [];
     let guard = 0;
     while (
       entry.combat.phase === "actor_turn" &&
@@ -422,8 +425,10 @@ export class CommandHandler {
       });
       if (!r.ok) break;
       entry.combat = r.combat;
+      effects.push(...r.effects);
       guard++;
     }
+    return effects;
   }
 
   /** Ход игрока + автоматические ходы врагов до очереди игрока (issue 16). */
@@ -448,7 +453,7 @@ export class CommandHandler {
           : { kind: "attack", ...target };
 
     // На всякий случай догоняем очередь (инициатива могла быть у врага).
-    this.runEnemyTurns(entry);
+    const catchupEffects = this.runEnemyTurns(entry);
     if (entry.combat.phase !== "actor_turn") {
       // Бой завершился до хода игрока (например, поражение от стартовых ходов).
       await this.store.saveCombatEntry(entry);
@@ -458,21 +463,25 @@ export class CommandHandler {
         state: entry.combat.phase,
         actorId: "player",
         log: entry.combat.log,
+        ...(catchupEffects.length > 0 ? { effects: catchupEffects } : {}),
         occurredAt: new Date().toISOString(),
       };
       return { ok: true, events: [event], deduplicated: false };
     }
 
     // Ход игрока.
+    const effects: CombatEffect[] = [...catchupEffects];
     const result = submitCombatAction(entry.combat, "player", domainAction);
+    if (result.ok) effects.push(...result.effects);
     if (!result.ok) {
       // Коды домена совместимы с CommandRejection — прокидываем как есть.
       return reject(result.code, result.message);
     }
     entry.combat = result.combat;
 
-    // Ходы врагов до следующего хода игрока.
-    this.runEnemyTurns(entry);
+    // Ходы врагов до следующего хода игрока; эффекты всех действий
+    // (догоняющие + игрок + враги) — в одном событии для анимаций (GH #1).
+    effects.push(...this.runEnemyTurns(entry));
     const combat = entry.combat;
 
     // --- Исход: награды и разрешение события ---
@@ -531,6 +540,7 @@ export class CommandHandler {
         actorId: "player",
         log: logLines,
         ...(rewards ? { rewards } : {}),
+        ...(effects.length > 0 ? { effects } : {}),
         occurredAt: new Date().toISOString(),
       },
     ];

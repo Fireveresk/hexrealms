@@ -5,6 +5,7 @@
  */
 import { useSyncExternalStore } from "react";
 import type { CombatView, DomainEvent, WorldView } from "@hexrealms/game-contracts";
+import type { CombatEffect } from "@hexrealms/game-domain";
 import { api as defaultApi, getSavedWorldId, saveWorldId, type GameApi } from "../api/client.js";
 
 export type Screen = "map" | "battle" | "hero";
@@ -23,6 +24,12 @@ export interface GameState {
   inDungeon: boolean;
   /** Награды последнего боя (issue 19): из CombatActionResolved с rewards. */
   lastCombatRewards: { gold: number; experience: number } | null;
+  /**
+   * Эффекты последнего действия боя (GH #1): источник → цель, урон, убийства.
+   * Ключ logLength — чтобы экран боя отличал новое действие от уже
+   * проигранного и перезапускал анимации.
+   */
+  combatFx: { combatId: string; logLength: number; effects: CombatEffect[] } | null;
 }
 
 const initialState: GameState = {
@@ -36,6 +43,7 @@ const initialState: GameState = {
   dungeonRunId: null,
   inDungeon: false,
   lastCombatRewards: null,
+  combatFx: null,
 };
 
 export interface StoreDeps {
@@ -104,11 +112,17 @@ export function createGameStore({ api }: StoreDeps) {
     switch (event.type) {
       case "CombatStarted":
         await refreshCombat(event.combatId);
-        set({ screen: "battle", lastCombatRewards: null });
+        set({ screen: "battle", lastCombatRewards: null, combatFx: null });
         break;
       case "CombatActionResolved":
         await refreshCombat(event.combatId);
-        if (event.rewards) set({ lastCombatRewards: event.rewards });
+        set({
+          combatFx:
+            event.effects && event.effects.length > 0
+              ? { combatId: event.combatId, logLength: event.log.length, effects: event.effects }
+              : null,
+          ...(event.rewards ? { lastCombatRewards: event.rewards } : {}),
+        });
         // Терминальная фаза: вернём игрока на карту с актуальными наградами.
         if (event.state === "victory" || event.state === "defeat" || event.state === "retreat") {
           await refreshView();

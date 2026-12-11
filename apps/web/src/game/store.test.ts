@@ -277,3 +277,88 @@ describe("game store", () => {
     expect(store.getSnapshot().view?.playerPosition).toEqual({ q: 1, r: 0 });
   });
 });
+
+describe("combatFx: эффекты боя для анимаций (GH #1)", () => {
+  let api: FakeApi;
+  let store: GameStore;
+
+  beforeEach(() => {
+    fakeStorage();
+    api = new FakeApi();
+    api.views.set(WORLD_ID, makeView());
+    store = createGameStore({ api });
+  });
+
+  it("CombatActionResolved с effects заполняет combatFx, CombatStarted сбрасывает", async () => {
+    await store.init();
+    api.combatView = makeCombat();
+    await store.dispatchServerEvent({
+      type: "CombatStarted",
+      combatId: COMBAT_ID,
+      worldId: WORLD_ID,
+      playerId: "00000000-0000-0000-0000-000000000000",
+      state: "actor_turn",
+      round: 1,
+      actors: [],
+      occurredAt: new Date().toISOString(),
+    });
+    expect(store.getSnapshot().combatFx).toBeNull();
+
+    await store.dispatchServerEvent({
+      type: "CombatActionResolved",
+      combatId: COMBAT_ID,
+      state: "actor_turn",
+      actorId: "player",
+      log: ["Бой начался", "удар"],
+      effects: [
+        { kind: "damage", sourceId: "player", targetId: "enemy-1", amount: 7, killed: false },
+        { kind: "damage", sourceId: "enemy-1", targetId: "player", amount: 3, killed: false },
+      ],
+      occurredAt: new Date().toISOString(),
+    });
+    const fx = store.getSnapshot().combatFx;
+    expect(fx).not.toBeNull();
+    expect(fx!.combatId).toBe(COMBAT_ID);
+    // Ключ анимации — длина лога из события.
+    expect(fx!.logLength).toBe(2);
+    expect(fx!.effects).toHaveLength(2);
+  });
+
+  it("событие без effects очищает combatFx (нет зависших твинов)", async () => {
+    await store.init();
+    api.combatView = makeCombat();
+    await store.dispatchServerEvent({
+      type: "CombatStarted",
+      combatId: COMBAT_ID,
+      worldId: WORLD_ID,
+      playerId: "00000000-0000-0000-0000-000000000000",
+      state: "actor_turn",
+      round: 1,
+      actors: [],
+      occurredAt: new Date().toISOString(),
+    });
+    await store.dispatchServerEvent({
+      type: "CombatActionResolved",
+      combatId: COMBAT_ID,
+      state: "actor_turn",
+      actorId: "player",
+      log: ["удар"],
+      effects: [
+        { kind: "damage", sourceId: "player", targetId: "enemy-1", amount: 7, killed: false },
+      ],
+      occurredAt: new Date().toISOString(),
+    });
+    expect(store.getSnapshot().combatFx).not.toBeNull();
+    await store.dispatchServerEvent({
+      type: "CombatActionResolved",
+      combatId: COMBAT_ID,
+      state: "victory",
+      actorId: "player",
+      log: ["удар", "победа"],
+      rewards: { gold: 10, experience: 9 },
+      occurredAt: new Date().toISOString(),
+    });
+    expect(store.getSnapshot().combatFx).toBeNull();
+    expect(store.getSnapshot().lastCombatRewards).toEqual({ gold: 10, experience: 9 });
+  });
+});

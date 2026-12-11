@@ -266,6 +266,23 @@ export const CombatActionResolvedEventSchema = z
       })
       .strict()
       .optional(),
+    // Структурированные эффекты действия (GH #1): анимации/звук без
+    // парсинга строк лога. Прямой урон + тики яда внутри хода.
+    effects: z
+      .array(
+        z
+          .object({
+            kind: z.literal("damage"),
+            sourceId: z.string(),
+            targetId: z.string(),
+            amount: z.number().int().nonnegative(),
+            killed: z.boolean(),
+            abilityId: z.string().optional(),
+            poison: z.boolean().optional(),
+          })
+          .strict(),
+      )
+      .optional(),
     occurredAt: z.string(),
   })
   .strict();

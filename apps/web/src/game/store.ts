@@ -300,6 +300,18 @@ export function createGameStore({ api }: StoreDeps) {
       }
     },
 
+    /** Снять экипированный предмет (правка приёмки MVP). */
+    async unequipItem(itemId: string): Promise<void> {
+      if (!state.worldId) return;
+      try {
+        const events = await api.command({ type: "UnequipItem", worldId: state.worldId, itemId });
+        for (const e of events) await handleServerEvent(e);
+        await refreshView();
+      } catch (err) {
+        set({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
     clearError(): void {
       set({ error: null });
     },

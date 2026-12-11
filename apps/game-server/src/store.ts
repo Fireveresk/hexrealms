@@ -484,6 +484,19 @@ export class WorldStore {
     await this.saveSnapshot(state);
   }
 
+  /** Снять предмет со слота (правка приёмки MVP); эмитит ItemUnequipped. */
+  async unequipItem(state: WorldState, slot: EquipSlot): Promise<void> {
+    delete state.inventory.equipment[slot];
+    await this.emit(state.worldId, {
+      type: "ItemUnequipped",
+      worldId: state.worldId,
+      playerId: state.playerId,
+      slot,
+      occurredAt: new Date().toISOString(),
+    });
+    await this.saveSnapshot(state);
+  }
+
   /** Создать экземпляр данжа (issue 15). Карта — детерминирована от seed. */
   async enterDungeon(state: WorldState, eventId: string): Promise<string> {
     const runId = randomUUID();
@@ -639,6 +652,9 @@ function applyEvent(state: WorldState, event: DomainEvent): void {
       break;
     case "ItemEquipped":
       state.inventory.equipment[event.slot] = event.itemId;
+      break;
+    case "ItemUnequipped":
+      delete state.inventory.equipment[event.slot];
       break;
     default:
       break;

@@ -154,6 +154,17 @@ export const EquipItemCommandSchema = z
   .strict();
 export type EquipItemCommand = z.infer<typeof EquipItemCommandSchema>;
 
+/** Снять экипированный предмет обратно в инвентарь (правка приёмки MVP). */
+export const UnequipItemCommandSchema = z
+  .object({
+    type: z.literal("UnequipItem"),
+    commandId: z.string().uuid().optional(),
+    worldId: z.string().uuid(),
+    itemId: z.string().min(1),
+  })
+  .strict();
+export type UnequipItemCommand = z.infer<typeof UnequipItemCommandSchema>;
+
 export const CommandSchema = z.discriminatedUnion("type", [
   CreateWorldCommandSchema,
   MoveToCommandSchema,
@@ -164,6 +175,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
   InviteToPartyCommandSchema,
   ChoosePerkCommandSchema,
   EquipItemCommandSchema,
+  UnequipItemCommandSchema,
 ]);
 export type Command = z.infer<typeof CommandSchema>;
 
@@ -413,6 +425,18 @@ export const ItemEquippedEventSchema = z
   .strict();
 export type ItemEquippedEvent = z.infer<typeof ItemEquippedEventSchema>;
 
+/** Предмет снят со слота (правка приёмки MVP): слот освобождается. */
+export const ItemUnequippedEventSchema = z
+  .object({
+    type: z.literal("ItemUnequipped"),
+    worldId: z.string().uuid(),
+    playerId: z.string().uuid(),
+    slot: z.enum(["weapon", "armor", "accessory"]),
+    occurredAt: z.string(),
+  })
+  .strict();
+export type ItemUnequippedEvent = z.infer<typeof ItemUnequippedEventSchema>;
+
 export const DomainEventSchema = z.discriminatedUnion("type", [
   WorldCreatedEventSchema,
   HexEnteredEventSchema,
@@ -426,6 +450,7 @@ export const DomainEventSchema = z.discriminatedUnion("type", [
   PerkChosenEventSchema,
   ItemGainedEventSchema,
   ItemEquippedEventSchema,
+  ItemUnequippedEventSchema,
 ]);
 export type DomainEvent = z.infer<typeof DomainEventSchema>;
 
@@ -509,6 +534,7 @@ export const CommandRejectionSchema = z
       "no_pending_perk",
       "invalid_perk",
       "item_not_found",
+      "item_not_equipped",
       "unauthorized",
     ]),
     message: z.string(),

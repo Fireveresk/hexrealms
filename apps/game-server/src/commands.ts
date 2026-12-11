@@ -289,6 +289,23 @@ export class CommandHandler {
           deduplicated: false,
         };
       }
+      case "UnequipItem": {
+        const owned = await this.ownedWorld(command.worldId, playerId);
+        if (!("state" in owned)) return owned;
+        const { state } = owned;
+        const item = itemById(command.itemId);
+        const slot = item?.slot;
+        if (!item || !slot || state.inventory.equipment[slot] !== command.itemId) {
+          return reject("item_not_equipped", "предмет не экипирован");
+        }
+        const before = this.store.getEvents(state.worldId).length;
+        await this.store.unequipItem(state, slot);
+        return {
+          ok: true,
+          events: this.store.getEvents(state.worldId).slice(before) as DomainEvent[],
+          deduplicated: false,
+        };
+      }
       case "SubmitCombatAction": {
         const entry = await this.store.getCombat(command.combatId);
         const entryWorld = entry ? await this.store.get(entry.worldId) : undefined;

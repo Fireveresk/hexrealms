@@ -130,4 +130,39 @@ describe("инвентарь (issue 5)", () => {
     // Уровень 1: атака 5; ржавый меч +2 → 7.
     expect(player.attack).toBe(7);
   });
+
+  it("снятие: UnequipItem → ItemUnequipped, слот освобождён, предмет остаётся в инвентаре", async () => {
+    const ctx = await setup(seedWithEvent("treasure"));
+    const { events } = await resolveAt(ctx, "treasure");
+    const itemId = events.find((e) => e.type === "ItemGained")!.itemId!;
+    const slot = itemById(itemId)!.slot;
+    await ctx.handler.execute(
+      { type: "EquipItem", worldId: ctx.state.worldId, itemId },
+      "hero",
+    );
+    expect(ctx.state.inventory.equipment[slot]).toBe(itemId);
+
+    // Снять неэкипированный предмет — отказ.
+    await ctx.store.grantItem(ctx.state, "chainmail");
+    const bad = await ctx.handler.execute(
+      { type: "UnequipItem", worldId: ctx.state.worldId, itemId: "chainmail" },
+      "hero",
+    );
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.rejection.code).toBe("item_not_equipped");
+
+    const r = await ctx.handler.execute(
+      { type: "UnequipItem", worldId: ctx.state.worldId, itemId },
+      "hero",
+    );
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.events.some((e) => e.type === "ItemUnequipped")).toBe(true);
+    expect(ctx.state.inventory.equipment[slot]).toBeUndefined();
+    expect(ctx.state.inventory.items).toContain(itemId);
+
+    // Replay: слот остался пустым.
+    const store2 = new WorldStore(ctx.persistence);
+    const restored = (await store2.get(ctx.state.worldId))!;
+    expect(restored.inventory.equipment[slot]).toBeUndefined();
+  });
 });

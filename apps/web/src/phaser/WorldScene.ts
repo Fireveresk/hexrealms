@@ -104,6 +104,14 @@ export class WorldScene extends Phaser.Scene {
     this.hexLayer = this.add.layer();
     this.markerLayer = this.add.layer();
     this.setupCamera();
+    // Scale.RESIZE меняет вьюпорт при появлении/изменении панели: держим
+    // героя в центре, а не там, куда дотянулся старый scroll.
+    this.scale.on(Phaser.Scale.Events.RESIZE, () => {
+      if (this.view && this.centeredOnPlayer) {
+        const p = hexToPixel(this.view.playerPosition.q, this.view.playerPosition.r);
+        this.cameras.main.centerOn(p.x, p.y);
+      }
+    });
     if (this.view) this.renderView(this.view);
   }
 
@@ -132,8 +140,12 @@ export class WorldScene extends Phaser.Scene {
       // terrain опционален в контракте (unknown-гексы); сервер шлёт его
       // для explored/visible, но тип требует fallback.
       const color = TERRAIN_COLORS[hex.terrain ?? "plains"];
+      // setOrigin(0,0): Shape-геометрия задана относительно центра (точки
+      // вокруг 0,0), а дефолтный origin 0.5 сдвигал бы и отрисовку, и
+      // хит-тест на displayOrigin — гекс должен лежать ровно в (x, y).
       const poly = this.add
         .polygon(x, y, polygonPoints, color)
+        .setOrigin(0, 0)
         .setStrokeStyle(1, 0x0b0f14, 0.6);
       poly.setData("q", hex.q);
       poly.setData("r", hex.r);
@@ -159,12 +171,14 @@ export class WorldScene extends Phaser.Scene {
       }
       this.prevFog.set(key, hex.fog);
 
-      // Индикация доступного хода (issue 18): тонкое светлое кольцо.
+      // Индикация доступного хода (issue 18): обводка по периметру гекса
+      // (не круг — маркер обязан совпадать с границами ячейки).
       if (isMoveTarget) {
         const ring = this.add
-          .circle(x, y, HEX_SIZE - 4)
-          .setStrokeStyle(2, 0xffffff, 0.55)
-          .setFillStyle(0xffffff, 0.12);
+          .polygon(x, y, polygonPoints)
+          .setOrigin(0, 0)
+          .setStrokeStyle(2, 0xe8f1ff, 0.85)
+          .setFillStyle(0xffffff, 0.10);
         this.markerLayer!.add(ring);
       }
 
@@ -180,6 +194,7 @@ export class WorldScene extends Phaser.Scene {
         } else {
           const marker = this.add
             .circle(x, y, 5, 0xffd75e)
+            .setOrigin(0, 0)
             .setStrokeStyle(1, 0x101418);
           this.markerLayer!.add(marker);
           if (PULSING_EVENTS.has(hex.event.kind)) this.addPulse(marker);
@@ -221,7 +236,7 @@ export class WorldScene extends Phaser.Scene {
         this.heroMarker?.destroy();
         this.heroHalo?.destroy();
         this.heroMarker = this.add.image(x, y - 2, key).setScale(SPRITE_SCALE);
-        this.heroHalo = this.add.circle(x, y, 10).setStrokeStyle(2, 0x2f81f7, 0.9);
+        this.heroHalo = this.add.circle(x, y, 10).setOrigin(0, 0).setStrokeStyle(2, 0x2f81f7, 0.9);
         return;
       }
       this.moveHero(x, y, jump);
@@ -298,6 +313,7 @@ export class WorldScene extends Phaser.Scene {
         if (this.selectedRing) this.selectedRing.destroy();
         this.selectedRing = this.add
           .circle(obj.x, obj.y, HEX_SIZE - 2)
+          .setOrigin(0, 0)
           .setStrokeStyle(2, 0xffffff, 0.9)
           .setFillStyle();
         if (obj.getData("moveTarget") === true) {

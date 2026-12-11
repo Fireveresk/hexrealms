@@ -120,13 +120,14 @@ export function MapScreen() {
               <button
                 key={id}
                 type="button"
-                disabled={equipped}
-                onClick={() => void gameStore.equipItem(id)}
-                className="rounded bg-slate-800 px-2 py-1 text-left text-slate-200 active:bg-slate-700 disabled:opacity-50"
+                onClick={() =>
+                  void (equipped ? gameStore.unequipItem(id) : gameStore.equipItem(id))
+                }
+                className="rounded bg-slate-800 px-2 py-1 text-left text-slate-200 active:bg-slate-700"
                 data-testid={`item-${id}`}
               >
                 {equipped ? "✓ " : ""}
-                {item.name} ({SLOT_LABELS[item.slot]})
+                {item.name} ({SLOT_LABELS[item.slot]}){equipped ? " · снять" : ""}
               </button>
             );
           })}

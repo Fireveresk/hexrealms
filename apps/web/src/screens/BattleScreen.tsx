@@ -28,6 +28,24 @@ function actorAvatarSrc(
   return def?.type === "image" ? def.src : null;
 }
 
+/**
+ * Слои аватара игрока (правка приёмки MVP): базовое тело + оверлей
+ * экипировки. Без оружия — камень, с оружием — меч; броня надевается
+ * поверх торса. Слои 16x16, наложенные пиксель в пиксель.
+ */
+function playerAvatarLayers(
+  themePack: ThemePack,
+  equipment: { weapon: string | null; armor: string | null },
+): string[] | null {
+  const base = actorAvatarSrc(themePack, "player", 0);
+  if (!base) return null;
+  const dir = base.slice(0, base.lastIndexOf("/") + 1);
+  const layers = [base];
+  layers.push(dir + (equipment.weapon ? "hero-weapon-sword.png" : "hero-weapon-stone.png"));
+  if (equipment.armor) layers.push(dir + "hero-armor.png");
+  return layers;
+}
+
 // Подписи состояний и исходов — из словаря активного пака (issue 3).
 const STATE_LABELS: Record<string, string> = {
   actor_turn: theme.ui["battle.state.actor_turn"]!,
@@ -148,6 +166,12 @@ export function BattleScreen() {
           const isLunging = lungingSources.has(actor.id);
           const lungeX = actor.side === "player" ? 14 : -14;
           const floaters = floatersByTarget.get(actor.id) ?? [];
+          const avatarLayers =
+            actor.side === "player" && view
+              ? playerAvatarLayers(theme, view.inventory.equipment)
+              : actorAvatarSrc(theme, actor.side, actor.maxHp)
+                ? [actorAvatarSrc(theme, actor.side, actor.maxHp)!]
+                : null;
           return (
             <div
               key={actor.id}
@@ -163,15 +187,22 @@ export function BattleScreen() {
             >
               <div className="flex justify-between text-sm">
                 <span className="flex items-center gap-2">
-                  {actorAvatarSrc(theme, actor.side, actor.maxHp) && (
-                    <img
-                      src={actorAvatarSrc(theme, actor.side, actor.maxHp)!}
-                      alt=""
-                      width={28}
-                      height={28}
-                      className="pixel-art rounded border border-slate-700 bg-slate-900"
+                  {avatarLayers && (
+                    <span
+                      className="relative inline-block h-7 w-7 overflow-hidden rounded border border-slate-700 bg-slate-900"
                       data-testid={`avatar-${actor.id}`}
-                    />
+                    >
+                      {avatarLayers.map((src) => (
+                        <img
+                          key={src}
+                          src={src}
+                          alt=""
+                          width={28}
+                          height={28}
+                          className="pixel-art absolute inset-0"
+                        />
+                      ))}
+                    </span>
                   )}
                   {actor.name}
                   {actor.side === "player" ? " (вы)" : ""}

@@ -87,6 +87,8 @@ export class WorldScene extends Phaser.Scene {
   // GH #3: персистентный маркер героя (не пересоздаётся между рендерами —
   // ходит твином, а не «телепортируется»).
   private heroMarker: Phaser.GameObjects.Image | Phaser.GameObjects.Arc | null = null;
+  /** Маркеры сопартийцев (issue #10): playerId → спрайт чужого героя. */
+  private partyMarkers = new Map<string, Phaser.GameObjects.Image>();
   /** Позиция героя с прошлого рендера: смена — сброс кольца выбора. */
   private lastPlayerPos: { q: number; r: number } | null = null;
   private lastWorldId: string | null = null;
@@ -243,6 +245,36 @@ export class WorldScene extends Phaser.Scene {
       this.clearSelectedRing();
     }
     this.lastPlayerPos = { ...view.playerPosition };
+
+    // Сопартийцы (issue #10): чужие герои по их персональным позициям —
+    // тот же спрайт героя с зеленоватым оттенком, меньше размером.
+    const party = view.party ?? [];
+    const seen = new Set<string>();
+    const mateImg = getContentSprite("hero");
+    if (mateImg) {
+      const key = spriteTextureKey("hero");
+      if (!this.textures.exists(key)) this.textures.addImage(key, mateImg);
+      for (const mate of party) {
+        const mp = hexToPixel(mate.q, mate.r);
+        seen.add(mate.playerId);
+        let marker = this.partyMarkers.get(mate.playerId);
+        if (!marker) {
+          marker = this.add
+            .image(mp.x, mp.y - 2, key)
+            .setScale(SPRITE_SCALE * 0.9)
+            .setTint(0x86efac);
+          this.partyMarkers.set(mate.playerId, marker);
+        } else {
+          marker.setPosition(mp.x, mp.y - 2);
+        }
+      }
+    }
+    for (const [id, marker] of this.partyMarkers) {
+      if (!seen.has(id)) {
+        marker.destroy();
+        this.partyMarkers.delete(id);
+      }
+    }
 
     // Центрируем камеру на игроке при первом рендере.
     if (!this.centeredOnPlayer) {

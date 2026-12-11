@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import type { DomainEvent } from "@hexrealms/game-contracts";
 import { CommandHandler } from "../src/commands.js";
 import { MemoryPersistence } from "../src/persistence/index.js";
-import { WorldStore, type WorldState } from "../src/store.js";
+import { WorldStore, memberOf, type WorldState } from "../src/store.js";
 
 interface Ctx {
   handler: CommandHandler;
@@ -24,9 +24,9 @@ async function setupBattle(): Promise<Ctx> {
   const handler = new CommandHandler(store);
   // medium: больше событий — нужен второй неразрешённый бой для теста перков.
   const state = await store.createWorld("hero", "progression", "medium");
-  state.experience = 95; // победа даёт ≥8 XP — пересечём порог 100.
+  memberOf(state, "hero").experience = 95; // победа даёт ≥8 XP — пересечём порог 100.
   const battle = state.map.events.find((e) => e.kind === "battle")!;
-  state.playerPosition = { q: battle.q, r: battle.r };
+  memberOf(state, "hero").position = { q: battle.q, r: battle.r };
   return { handler, store, persistence, state, worldId: state.worldId };
 }
 
@@ -38,7 +38,7 @@ async function startBattleAt(
   const battle =
     state.map.events.find((e) => e.kind === "battle" && state.pendingEvents.has(e.id)) ??
     state.map.events.find((e) => e.kind === "battle")!;
-  state.playerPosition = { q: battle.q, r: battle.r };
+  memberOf(state, "hero").position = { q: battle.q, r: battle.r };
   const r = await ctx.handler.execute(
     { type: "ResolveEvent", worldId: state.worldId, eventId: battle.id },
     "hero",
@@ -104,21 +104,21 @@ describe("прогрессия героя (issue 4)", () => {
     expect(offered.options.length).toBeGreaterThanOrEqual(2);
 
     const state = (await store.get(worldId))!;
-    expect(state.hero.pendingPerkChoice).toBe(true);
+    expect(memberOf(state, "hero").hero.pendingPerkChoice).toBe(true);
 
     const chosen = await handler.execute({ type: "ChoosePerk", worldId, perkId: "berserk" }, "hero");
     expect(chosen.ok).toBe(true);
     if (chosen.ok) {
       expect(chosen.events.some((e) => e.type === "PerkChosen")).toBe(true);
     }
-    expect(state.hero.perks).toEqual(["berserk"]);
-    expect(state.hero.pendingPerkChoice).toBe(false);
+    expect(memberOf(state, "hero").hero.perks).toEqual(["berserk"]);
+    expect(memberOf(state, "hero").hero.pendingPerkChoice).toBe(false);
 
     // Replay: новый стор над той же персистентностью видит героя.
     const store2 = new WorldStore(persistence);
     const restored = (await store2.get(worldId))!;
-    expect(restored.hero.perks).toEqual(["berserk"]);
-    expect(restored.hero.pendingPerkChoice).toBe(false);
+    expect(memberOf(restored, "hero").hero.perks).toEqual(["berserk"]);
+    expect(memberOf(restored, "hero").hero.pendingPerkChoice).toBe(false);
   });
 
   it("выбор без левел-апа → no_pending_perk", async () => {

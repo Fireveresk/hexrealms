@@ -19,7 +19,7 @@ import type {
 } from "@hexrealms/game-contracts";
 import { CommandHandler } from "../src/commands.js";
 import { MemoryPersistence } from "../src/persistence/index.js";
-import { DUNGEON_RADIUS, WorldStore, type WorldState } from "../src/store.js";
+import { DUNGEON_RADIUS, WorldStore, memberOf, type WorldState } from "../src/store.js";
 
 /** Мир с достижимым входом в данж. */
 async function setup(): Promise<{
@@ -149,7 +149,7 @@ describe("данж-противники (issue 6)", () => {
     const ctx = await setup();
     await enterDungeon(ctx);
     const run = ctx.state.dungeonRun!;
-    const worldBefore = { gold: ctx.state.gold, exp: ctx.state.experience };
+    const worldBefore = { gold: memberOf(ctx.state, "hero").gold, exp: memberOf(ctx.state, "hero").experience };
 
     // Стартуем бой через ResolveEvent на гексе моба.
     const mob = run.map.events.find((e) => e.kind === "battle")!;
@@ -193,7 +193,7 @@ describe("данж-противники (issue 6)", () => {
     expect(gained.gold / mult).toBeLessThanOrEqual(39);
     expect(gained.experience / mult).toBeGreaterThanOrEqual(8);
     expect(gained.experience / mult).toBeLessThanOrEqual(27);
-    expect(ctx.state.gold - worldBefore.gold).toBe(gained.gold);
+    expect(memberOf(ctx.state, "hero").gold - worldBefore.gold).toBe(gained.gold);
     expect(run.resolvedEvents.has(mob.id)).toBe(true);
   });
 

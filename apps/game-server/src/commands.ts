@@ -44,7 +44,7 @@ import type {
 } from "@hexrealms/game-contracts";
 import { worldScopeKey } from "./persistence/index.js";
 import { toCombatActorView } from "./combat-projection.js";
-import { WorldStore, type CombatEntry, type WorldState } from "./store.js";
+import { WorldStore, memberOf, type CombatEntry, type WorldState } from "./store.js";
 
 export type CommandResult =
   | { ok: true; events: DomainEvent[]; deduplicated: boolean }
@@ -134,7 +134,9 @@ export class CommandHandler {
         const owned = await this.ownedWorld(command.worldId, playerId);
         if (!("state" in owned)) return owned;
         const { state } = owned;
-        const position = state.dungeonRun ? state.dungeonRun.playerPosition : state.playerPosition;
+        const position = state.dungeonRun
+          ? state.dungeonRun.playerPosition
+          : memberOf(state, playerId).position;
         const map = state.dungeonRun ? state.dungeonRun.map : state.map;
         if (!isNeighbor(position, command.to)) {
           return reject("not_adjacent", "можно ходить только в соседний гекс");
@@ -150,7 +152,7 @@ export class CommandHandler {
         if (state.dungeonRun) {
           const contactEventId = this.dungeonMobPhase(state);
           if (contactEventId) {
-            return this.startBattle(state, contactEventId, { dungeon: true });
+            return this.startBattle(state, playerId, contactEventId, { dungeon: true });
           }
           await this.store.persistSnapshot(state);
         }
@@ -175,10 +177,10 @@ export class CommandHandler {
             return reject("out_of_range", "нужно стоять на гексе события");
           }
           if (node.kind === "battle") {
-            return this.startBattle(state, command.eventId, { dungeon: true });
+            return this.startBattle(state, playerId, command.eventId, { dungeon: true });
           }
           const before = this.store.getEvents(state.worldId).length;
-          await this.store.resolveDungeonEvent(state, command.eventId);
+          await this.store.resolveDungeonEvent(state, playerId, command.eventId);
           return {
             ok: true,
             events: this.store.getEvents(state.worldId).slice(before) as DomainEvent[],
@@ -190,17 +192,17 @@ export class CommandHandler {
           return reject("event_not_found", "событие не найдено или уже разрешено");
         }
         const node = state.map.events.find((e) => e.id === command.eventId);
-        if (!node || !sameHex(state.playerPosition, node)) {
+        if (!node || !sameHex(memberOf(state, playerId).position, node)) {
           return reject("out_of_range", "нужно стоять на гексе события");
         }
         if (kind === "dungeon") {
           return reject("invalid_state_transition", "входите через EnterDungeon");
         }
         if (kind === "battle") {
-          return this.startBattle(state, command.eventId);
+          return this.startBattle(state, playerId, command.eventId);
         }
         const before = this.store.getEvents(state.worldId).length;
-        await this.store.resolveEvent(state, command.eventId);
+        await this.store.resolveEvent(state, playerId, command.eventId);
         return {
           ok: true,
           events: this.store.getEvents(state.worldId).slice(before) as DomainEvent[],
@@ -218,11 +220,11 @@ export class CommandHandler {
           return reject("event_not_found", "это не вход в данж");
         }
         const node = state.map.events.find((e) => e.id === command.eventId);
-        if (!node || !sameHex(state.playerPosition, node)) {
+        if (!node || !sameHex(memberOf(state, playerId).position, node)) {
           return reject("out_of_range", "нужно стоять на входе в данж");
         }
         const before = this.store.getEvents(state.worldId).length;
-        await this.store.enterDungeon(state, command.eventId);
+        await this.store.enterDungeon(state, playerId, command.eventId);
         return {
           ok: true,
           events: this.store.getEvents(state.worldId).slice(before) as DomainEvent[],
@@ -268,15 +270,16 @@ export class CommandHandler {
         const owned = await this.ownedWorld(command.worldId, playerId);
         if (!("state" in owned)) return owned;
         const { state } = owned;
-        if (!state.hero.pendingPerkChoice) {
+        const hero = memberOf(state, playerId).hero;
+        if (!hero.pendingPerkChoice) {
           return reject("no_pending_perk", "нет ожидающего выбора усиления");
         }
         const perk = perkById(command.perkId);
-        if (!perk || state.hero.perks.includes(perk.id)) {
+        if (!perk || hero.perks.includes(perk.id)) {
           return reject("invalid_perk", "неизвестное или уже выбранное усиление");
         }
         const before = this.store.getEvents(state.worldId).length;
-        await this.store.choosePerk(state, command.perkId);
+        await this.store.choosePerk(state, playerId, command.perkId);
         return {
           ok: true,
           events: this.store.getEvents(state.worldId).slice(before) as DomainEvent[],
@@ -288,7 +291,7 @@ export class CommandHandler {
         if (!("state" in owned)) return owned;
         const { state } = owned;
         const item = itemById(command.itemId);
-        if (!item || !state.inventory.items.includes(command.itemId)) {
+        if (!item || !memberOf(state, playerId).inventory.items.includes(command.itemId)) {
           return reject("item_not_found", "предмет не найден в инвентаре");
         }
         // Расходники не экипируются — они применяются командой UseItem.
@@ -296,7 +299,7 @@ export class CommandHandler {
           return reject("invalid_command", "расходники нельзя экипировать");
         }
         const before = this.store.getEvents(state.worldId).length;
-        await this.store.equipItem(state, command.itemId, item.slot);
+        await this.store.equipItem(state, playerId, command.itemId, item.slot);
         return {
           ok: true,
           events: this.store.getEvents(state.worldId).slice(before) as DomainEvent[],
@@ -313,12 +316,12 @@ export class CommandHandler {
           !item ||
           !slot ||
           slot === "consumable" ||
-          state.inventory.equipment[slot] !== command.itemId
+          memberOf(state, playerId).inventory.equipment[slot] !== command.itemId
         ) {
           return reject("item_not_equipped", "предмет не экипирован");
         }
         const before = this.store.getEvents(state.worldId).length;
-        await this.store.unequipItem(state, slot);
+        await this.store.unequipItem(state, playerId, slot);
         return {
           ok: true,
           events: this.store.getEvents(state.worldId).slice(before) as DomainEvent[],
@@ -330,7 +333,7 @@ export class CommandHandler {
         if (!("state" in owned)) return owned;
         const { state } = owned;
         const item = itemById(command.itemId);
-        if (!item || !state.inventory.items.includes(command.itemId)) {
+        if (!item || !memberOf(state, playerId).inventory.items.includes(command.itemId)) {
           return reject("item_not_found", "предмет не найден в инвентаре");
         }
         if (!item.use) return reject("invalid_command", "предмет не расходный");
@@ -341,7 +344,7 @@ export class CommandHandler {
           return reject("invalid_state_transition", "зелье сейчас не нужно");
         }
         const before = this.store.getEvents(state.worldId).length;
-        await this.store.useConsumable(state, entry, command.itemId, item.use.heal);
+        await this.store.useConsumable(state, playerId, entry, command.itemId, item.use.heal);
         return {
           ok: true,
           events: this.store.getEvents(state.worldId).slice(before) as DomainEvent[],
@@ -366,7 +369,7 @@ export class CommandHandler {
         if (!home) {
           home = await this.store.createWorld(playerId, `home-${playerId}`, "small");
         }
-        const level = levelForExperience(home.experience);
+        const level = levelForExperience(memberOf(home, home.playerId).experience);
         // Повторный JoinArena — перестановка в очереди, а не дубликат.
         this.arenaQueue = this.arenaQueue.filter((e) => e.playerId !== playerId);
         // allowBot — спарринг с ботом без ожидания пары (15 с на клиенте).
@@ -429,18 +432,21 @@ export class CommandHandler {
     }
   }
 
-  /** Статы героя мира: база по уровню/перкам + экипировка (issue #8: PvP). */
+  /** Статы героя: база по уровню/перкам + экипировка (issue #8: PvP;
+   *  issue #10: перки/экипировка персональны — из записи владельца мира). */
   private heroStats(state: WorldState, level: number) {
-    const base = playerStats(level, state.hero.perks);
-    const equipmentIds = EQUIP_SLOTS.map((s) => state.inventory.equipment[s]).filter(
+    const owner = memberOf(state, state.playerId);
+    const base = playerStats(level, owner.hero.perks);
+    const equipmentIds = EQUIP_SLOTS.map((s) => owner.inventory.equipment[s]).filter(
       (id): id is string => id !== null,
     );
     return equipmentIds.length > 0 ? applyEquipment(base, equipmentIds) : base;
   }
 
   private heroName(state: WorldState): string {
-    return state.hero.perks.length > 0
-      ? `${this.theme().playerName} ★${state.hero.perks.length}`
+    const perks = memberOf(state, state.playerId).hero.perks;
+    return perks.length > 0
+      ? `${this.theme().playerName} ★${perks.length}`
       : this.theme().playerName;
   }
 
@@ -464,10 +470,10 @@ export class CommandHandler {
       id: "player",
       name: this.heroName(aHome),
       level: aLevel,
-      perkIds: [...aHome.hero.perks],
-      equipmentIds: EQUIP_SLOTS.map((s) => aHome.inventory.equipment[s]).filter(
-        (id): id is string => id !== null,
-      ),
+      perkIds: [...memberOf(aHome, aHome.playerId).hero.perks],
+      equipmentIds: EQUIP_SLOTS.map(
+        (s) => memberOf(aHome, aHome.playerId).inventory.equipment[s],
+      ).filter((id): id is string => id !== null),
     };
 
     let enemy: EnemyInput;
@@ -615,12 +621,15 @@ export class CommandHandler {
     }).id;
   }
 
-  /** ResolveEvent kind=battle: создать бой против детерминированных врагов. */
+  /** ResolveEvent kind=battle: создать бой против детерминированных врагов.
+   *  Issue #10: боевой герой — персональная запись актора. */
   private async startBattle(
     state: WorldState,
+    actorId: string,
     eventId: string,
     opts: { dungeon?: boolean } = {},
   ): Promise<CommandResult> {
+    const actor = memberOf(state, actorId);
     const combatId = randomUUID();
     const dungeon = opts.dungeon === true && state.dungeonRun !== null;
     const boss = dungeon && this.dungeonBossId(state) === eventId;
@@ -641,9 +650,9 @@ export class CommandHandler {
     const combat = createCombat(seed, {
       id: "player",
       name: this.theme().playerName,
-      level: levelForExperience(state.experience),
-      perkIds: [...state.hero.perks],
-      equipmentIds: EQUIP_SLOTS.map((s) => state.inventory.equipment[s]).filter(
+      level: levelForExperience(actor.experience),
+      perkIds: [...actor.hero.perks],
+      equipmentIds: EQUIP_SLOTS.map((s) => actor.inventory.equipment[s]).filter(
         (id): id is string => id !== null,
       ),
     }, enemies);
@@ -651,7 +660,7 @@ export class CommandHandler {
     const entry: CombatEntry = {
       combatId,
       worldId: state.worldId,
-      playerId: state.playerId,
+      playerId: actorId,
       eventId,
       combat,
       // Лут данжа сильнее мирового (issue 6): ×2, мини-босс ×3.
@@ -790,18 +799,19 @@ export class CommandHandler {
       // Награды данжа выше мировых (issue 6).
       const mult = entry.rewardsMultiplier ?? 1;
       rewards = { gold: (10 + (h % 30)) * mult, experience: (8 + (h % 20)) * mult };
-      state.gold += rewards.gold;
-      const levelBefore = levelForExperience(state.experience);
-      state.experience += rewards.experience;
+      const victor = memberOf(state, playerId);
+      victor.gold += rewards.gold;
+      const levelBefore = levelForExperience(victor.experience);
+      victor.experience += rewards.experience;
       // Левел-ап (issue 4): открываем выбор усиления, пока есть невыбранные.
-      const levelAfter = levelForExperience(state.experience);
-      const options = PERKS.filter((p) => !state.hero.perks.includes(p.id));
+      const levelAfter = levelForExperience(victor.experience);
+      const options = PERKS.filter((p) => !victor.hero.perks.includes(p.id));
       if (levelAfter > levelBefore && options.length > 0) {
-        state.hero.pendingPerkChoice = true;
+        victor.hero.pendingPerkChoice = true;
         perkOffered = {
           type: "PerkChoiceOffered",
           worldId: state.worldId,
-          playerId: state.playerId,
+          playerId,
           level: levelAfter,
           options: options.map((p) => ({
             id: p.id,

@@ -24,18 +24,48 @@ export interface DungeonRunSnapshot {
   mobPositions?: Record<string, { q: number; r: number }> | undefined;
 }
 
+/** Персональные данные участника отряда (issue #10). */
+export interface MemberSnapshot {
+  position: { q: number; r: number };
+  gold: number;
+  experience: number;
+  hero: { perks: string[]; pendingPerkChoice: boolean };
+  inventory: {
+    items: string[];
+    equipment: Partial<
+      Record<
+        | "weapon"
+        | "shield"
+        | "helmet"
+        | "armor"
+        | "hands"
+        | "legs"
+        | "belt"
+        | "amulet"
+        | "earrings",
+        string | null
+      >
+    >;
+  };
+}
+
 /** Снапшот состояния мира. pendingEvents не хранятся — выводятся из карты. */
 export interface WorldSnapshot {
   worldId: string;
   playerId: string;
   seed: string;
   size: WorldSize;
-  playerPosition: { q: number; r: number };
+  /** Персональные состояния участников (issue #10). Позиция/ресурсы/герой/
+   *  инвентарь — у каждого свои; проекция собирается под запросившего. */
+  members?: Record<string, MemberSnapshot> | undefined;
+  /** Легаси-поля единого героя (до issue #10): используются как фолбэк при
+   *  загрузке старых снапшотов, новые снапшоты их не пишут. */
+  playerPosition?: { q: number; r: number } | undefined;
   explored: string[];
   resolvedEvents: string[];
   dungeonRun: DungeonRunSnapshot | null;
-  gold: number;
-  experience: number;
+  gold?: number | undefined;
+  experience?: number | undefined;
   /** Участники отряда (issue 24); playerId — владелец (первый элемент). */
   memberIds: string[];
   /** Герой (issue 4); опционально — старые снапшоты без героя валидны. */

@@ -1,15 +1,15 @@
 /**
- * e2e кооператива (Sprint 2, issue 8): два браузера — два разных игрока
- * (own-auth, регистрация через API), общий мир (владелец приглашает
- * второго в отряд). Позиция отряда общая: ход любого участника виден
- * обоим клиентам через WS-подписку.
+ * e2e кооператива (Sprint 2, issue 8; доработано в issue #10): два браузера —
+ * два разных игрока (own-auth, регистрация через API), общий мир (владелец
+ * приглашает второго в отряд). Issue #10: позиции персональные — каждый ходит
+ * сам; чужие герои приходят в проекции полем party (позиции отряда).
  *
  * Сценарий:
  *   1. A и B регистрируются; A создаёт мир.
  *   2. A приглашает B (InviteToParty) → у B мир виден в /v1/worlds/mine.
  *   3. Оба клиента грузят общий мир; у обоих позиция спавна.
- *   4. B ходит через API → позиция меняется на страницах И A, И B
- *      (WS-доставка события WorldUpdated/PieceMoved обоим подписчикам).
+ *   4. B ходит через API → у B своя позиция сменилась, у A — нет; зато
+ *      проекция A (party) показывает героя B на новом месте, и наоборот.
  */
 import { expect, test, type APIRequestContext } from "playwright/test";
 import type { WorldView } from "@hexrealms/game-contracts";
@@ -85,19 +85,37 @@ test("кооп: два игрока в общем мире, ходы одног�
   });
   expect(move.status(), await move.text()).toBe(200);
 
-  // Ход B — общая позиция отряда: виден И на странице B, И по WS у A.
+  // Issue #10: ход B меняет ТОЛЬКО позицию B; у A своя позиция (спавн).
   await expect(pageB.getByTestId("hud-position")).toHaveText(`[${neighbor!.q}, ${neighbor!.r}]`);
-  await expect(pageA.getByTestId("hud-position")).toHaveText(`[${neighbor!.q}, ${neighbor!.r}]`);
+  await expect(pageA.getByTestId("hud-position")).toHaveText(`[${spawn.q}, ${spawn.r}]`);
+  // Зато проекция A получает party: герой B на новой позиции (для маркера
+  // на карте A); симметрично у B в party стоит A на спавне.
+  const viewA = await getView(request, a, worldId);
+  expect(viewA.party ?? []).toContainEqual({
+    playerId: b.playerId,
+    q: neighbor!.q,
+    r: neighbor!.r,
+  });
+  const viewB = await getView(request, b, worldId);
+  expect(viewB.playerPosition).toEqual({ q: neighbor!.q, r: neighbor!.r });
+  expect(viewB.party ?? []).toContainEqual({ playerId: a.playerId, q: spawn.q, r: spawn.r });
 
-  // Симметрично: теперь ходит A — B тоже видит.
+  // Теперь ходит A (issue #10: позиции персональные — A всё ещё на спавне,
+  // поэтому ходим в соседний гекс, а не «назад», как было при общей позиции).
   const back = await postCommand(request, a, {
     type: "MoveTo",
     worldId,
-    to: { q: spawn.q, r: spawn.r },
+    to: { q: neighbor!.q, r: neighbor!.r },
   });
   expect(back.status(), await back.text()).toBe(200);
-  await expect(pageA.getByTestId("hud-position")).toHaveText(`[${spawn.q}, ${spawn.r}]`);
-  await expect(pageB.getByTestId("hud-position")).toHaveText(`[${spawn.q}, ${spawn.r}]`);
+  await expect(pageA.getByTestId("hud-position")).toHaveText(`[${neighbor!.q}, ${neighbor!.r}]`);
+  await expect(pageB.getByTestId("hud-position")).toHaveText(`[${neighbor!.q}, ${neighbor!.r}]`);
+  const viewA2 = await getView(request, a, worldId);
+  expect(viewA2.party ?? []).toContainEqual({
+    playerId: b.playerId,
+    q: neighbor!.q,
+    r: neighbor!.r,
+  });
   } finally {
     await contextB.close();
   }

@@ -14,7 +14,7 @@ import {
 import type { CombatStartedEvent } from "@hexrealms/game-contracts";
 import type { Combat } from "@hexrealms/game-domain";
 import { CommandHandler } from "../src/commands.js";
-import { WorldStore } from "../src/store.js";
+import { WorldStore, memberOf } from "../src/store.js";
 
 /** Вторая тема с узнаваемо другим контентом. */
 function darkTheme(): ThemePack {
@@ -47,7 +47,7 @@ async function startBattle(handler: CommandHandler, store: WorldStore): Promise<
   const battle = state.map.events.find((e) => e.kind === "battle")!;
   expect(battle, "в мире должно быть battle-событие").toBeDefined();
   // Телепорт на гекс события — движение покрыто отдельными тестами.
-  state.playerPosition = { q: battle.q, r: battle.r };
+  memberOf(state, "p1").position = { q: battle.q, r: battle.r };
   const r = await handler.execute(
     { type: "ResolveEvent", worldId: state.worldId, eventId: battle.id },
     "p1",

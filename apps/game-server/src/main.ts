@@ -270,7 +270,7 @@ export function createGameServer(options: GameServerOptions = {}) {
         res.end(JSON.stringify({ error: "мир не найден" }));
         return;
       }
-      res.end(JSON.stringify(buildWorldView(state)));
+      res.end(JSON.stringify(buildWorldView(state, playerId)));
       return;
     }
 

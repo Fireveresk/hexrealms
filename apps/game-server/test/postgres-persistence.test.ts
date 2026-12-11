@@ -21,7 +21,7 @@ import { createCombat, neighborsOf } from "@hexrealms/game-domain";
 import { PostgresPersistence, PostgresPlayerDirectory } from "../src/persistence/postgres.js";
 import { createPersistence } from "../src/persistence/index.js";
 import type { WorldSnapshot } from "../src/persistence/types.js";
-import { WorldStore } from "../src/store.js";
+import { WorldStore, memberOf } from "../src/store.js";
 import { CommandHandler } from "../src/commands.js";
 import { createGameServer } from "../src/main.js";
 
@@ -297,7 +297,7 @@ describe.skipIf(!hasEmbeddedPg)("PostgresPersistence (issue 22)", () => {
       const state = await store.createWorld(PLAYER_ID, "pg-combat", "small");
       worldId = state.worldId;
       const battle = state.map.events.find((e) => e.kind === "battle")!;
-      state.playerPosition = { q: battle.q, r: battle.r };
+      memberOf(state, PLAYER_ID).position = { q: battle.q, r: battle.r };
       const handler = new CommandHandler(store);
       const r = await handler.execute(
         { type: "ResolveEvent", worldId, eventId: battle.id },

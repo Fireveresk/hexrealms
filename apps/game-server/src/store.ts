@@ -21,7 +21,12 @@ import type {
 } from "@hexrealms/game-contracts";
 import type { EquipSlot } from "@hexrealms/game-domain";
 import { EMPTY_EQUIPMENT, ITEMS, type EquipmentState } from "@hexrealms/game-domain";
-import { MemoryPersistence, type Persistence, type WorldSnapshot } from "./persistence/index.js";
+import {
+  MemoryPersistence,
+  type MemberSnapshot,
+  type Persistence,
+  type WorldSnapshot,
+} from "./persistence/index.js";
 import type { CombatSnapshot } from "./persistence/types.js";
 
 /** Радиус обзора: гексы вокруг игрока со статусом visible. */
@@ -47,20 +52,10 @@ export interface DungeonRunState {
 /** Активный бой (issue 16): состояние персистится (хвост in-memory → PG). */
 export type CombatEntry = CombatSnapshot;
 
-export interface WorldState {
-  worldId: string;
-  /** Владелец мира (создатель); только он приглашает в отряд. */
-  playerId: string;
-  /** Участники отряда (issue 24); playerId — первый. */
-  memberIds: string[];
-  seed: string;
-  size: WorldSize;
-  map: WorldMap;
-  playerPosition: { q: number; r: number };
-  pendingEvents: Map<string, WorldEventKind>;
-  resolvedEvents: Set<string>;
-  explored: Set<string>;
-  dungeonRun: DungeonRunState | null;
+/** Персональное состояние участника отряда (issue #10): позиция, ресурсы,
+ *  герой и инвентарь — у каждого игрока в мире свои. */
+export interface MemberState {
+  position: { q: number; r: number };
   gold: number;
   experience: number;
   /** Герой (issue 4): выбранные усиления + флаг ожидающего выбора. */
@@ -70,6 +65,42 @@ export interface WorldState {
     items: string[];
     equipment: EquipmentState;
   };
+}
+
+/**
+ * Данные участника мира: автоматически заводит дефолтную запись (спавн,
+ * пустой инвентарь) для новых членов отряда (issue #10).
+ */
+export function memberOf(state: WorldState, playerId: string): MemberState {
+  let m = state.members[playerId];
+  if (!m) {
+    m = {
+      position: { ...state.map.spawn },
+      gold: 0,
+      experience: 0,
+      hero: { perks: [], pendingPerkChoice: false },
+      inventory: { items: [], equipment: { ...EMPTY_EQUIPMENT } },
+    };
+    state.members[playerId] = m;
+  }
+  return m;
+}
+
+export interface WorldState {
+  worldId: string;
+  /** Владелец мира (создатель); только он приглашает в отряд. */
+  playerId: string;
+  /** Участники отряда (issue 24); playerId — первый. */
+  memberIds: string[];
+  seed: string;
+  size: WorldSize;
+  map: WorldMap;
+  /** Персональные состояния участников (issue #10); ключ — playerId. */
+  members: Record<string, MemberState>;
+  pendingEvents: Map<string, WorldEventKind>;
+  resolvedEvents: Set<string>;
+  explored: Set<string>;
+  dungeonRun: DungeonRunState | null;
   /** Аренный мир (issue #8): служебный, скрыт из «моих миров». */
   arena?: boolean;
 }
@@ -121,8 +152,9 @@ export class WorldStore {
     for (const snap of snaps) {
       // Аренные миры (issue #8) — служебные: домашним не считаются.
       if (snap.arena === true) continue;
-      if (!best || snap.experience > best.experience) {
-        best = { experience: snap.experience, worldId: snap.worldId };
+      const exp = snap.members?.[playerId]?.experience ?? snap.experience ?? 0;
+      if (!best || exp > best.experience) {
+        best = { experience: exp, worldId: snap.worldId };
       }
     }
     if (!best) return undefined;
@@ -148,7 +180,7 @@ export class WorldStore {
       seed: snap.seed,
       size: snap.size,
       map,
-      playerPosition: snap.playerPosition,
+      members: restoreMembers(snap, map),
       pendingEvents: new Map(
         map.events
           .filter((e) => !snap.resolvedEvents.includes(e.id))
@@ -181,19 +213,9 @@ export class WorldStore {
           mobPositions,
         };
       })(),
-      gold: snap.gold,
-      experience: snap.experience,
-      hero: snap.hero
-        ? { perks: [...snap.hero.perks], pendingPerkChoice: snap.hero.pendingPerkChoice }
-        : { perks: [], pendingPerkChoice: false },
-      inventory: snap.inventory
-        ? {
-            items: [...snap.inventory.items],
-            // Старые снапшоты (три слота) — недостающие слоты null.
-            equipment: { ...EMPTY_EQUIPMENT, ...snap.inventory.equipment },
-          }
-        : { items: [], equipment: { ...EMPTY_EQUIPMENT } },
     };
+    // Каждый заявленный участник отряда имеет персональную запись (issue #10).
+    for (const id of state.memberIds) memberOf(state, id);
     // Доматываем события, произошедшие после снапшота.
     for (const event of log.slice(snap.eventCount)) {
       applyEvent(state, event);
@@ -217,16 +239,13 @@ export class WorldStore {
       seed,
       size,
       map,
-      playerPosition: map.spawn,
+      members: {},
       pendingEvents: new Map(map.events.map((e) => [e.id, e.kind])),
       resolvedEvents: new Set(),
       explored: new Set(),
       dungeonRun: null,
-      gold: 0,
-      experience: 0,
-      hero: { perks: [], pendingPerkChoice: false },
-      inventory: { items: [], equipment: { ...EMPTY_EQUIPMENT } },
     };
+    memberOf(state, playerId).position = { ...map.spawn };
     this.logs.set(worldId, []);
     this.states.set(worldId, state);
     this.exploreAround(map, map.spawn, state.explored);
@@ -313,12 +332,25 @@ export class WorldStore {
   }
 
   private snapshotOf(state: WorldState): WorldSnapshot {
+    const members: Record<string, MemberSnapshot> = {};
+    for (const [id, m] of Object.entries(state.members)) {
+      members[id] = {
+        position: { ...m.position },
+        gold: m.gold,
+        experience: m.experience,
+        hero: { perks: [...m.hero.perks], pendingPerkChoice: m.hero.pendingPerkChoice },
+        inventory: {
+          items: [...m.inventory.items],
+          equipment: { ...m.inventory.equipment },
+        },
+      };
+    }
     return {
       worldId: state.worldId,
       playerId: state.playerId,
       seed: state.seed,
       size: state.size,
-      playerPosition: state.playerPosition,
+      members,
       explored: [...state.explored],
       resolvedEvents: [...state.resolvedEvents],
       dungeonRun: state.dungeonRun
@@ -332,15 +364,8 @@ export class WorldStore {
             mobPositions: Object.fromEntries(state.dungeonRun.mobPositions),
           }
         : null,
-      gold: state.gold,
-      experience: state.experience,
       memberIds: [...state.memberIds],
       ...(state.arena ? { arena: true } : {}),
-      hero: { perks: [...state.hero.perks], pendingPerkChoice: state.hero.pendingPerkChoice },
-      inventory: {
-        items: [...state.inventory.items],
-        equipment: { ...state.inventory.equipment },
-      },
       eventCount: this.logs.get(state.worldId)?.length ?? 0,
     };
   }
@@ -354,7 +379,8 @@ export class WorldStore {
     await this.saveSnapshot(state);
   }
 
-  /** Переместить игрока (валидация — в commands.ts). В данже — внутри данжа. */
+  /** Переместить игрока (валидация — в commands.ts). В данже позиция
+   *  общая (забег совместный), в мире — персональная (issue #10). */
   async movePlayer(state: WorldState, actorId: string, q: number, r: number): Promise<void> {
     if (state.dungeonRun) {
       state.dungeonRun.playerPosition = { q, r };
@@ -364,8 +390,8 @@ export class WorldStore {
         state.dungeonRun.explored,
       );
     } else {
-      state.playerPosition = { q, r };
-      this.exploreAround(state.map, state.playerPosition, state.explored);
+      memberOf(state, actorId).position = { q, r };
+      this.exploreAround(state.map, memberOf(state, actorId).position, state.explored);
     }
     await this.emit(state.worldId, {
       type: "HexEntered",
@@ -378,7 +404,7 @@ export class WorldStore {
     await this.saveSnapshot(state);
   }
 
-  async resolveEvent(state: WorldState, eventId: string): Promise<void> {
+  async resolveEvent(state: WorldState, actorId: string, eventId: string): Promise<void> {
     const kind = state.pendingEvents.get(eventId)!;
     state.pendingEvents.delete(eventId);
     state.resolvedEvents.add(eventId);
@@ -386,12 +412,13 @@ export class WorldStore {
     const h = hashString(eventId);
     const gold = 5 + (h % 20);
     const experience = 3 + (h % 12);
-    state.gold += gold;
-    state.experience += experience;
+    const m = memberOf(state, actorId);
+    m.gold += gold;
+    m.experience += experience;
     await this.emit(state.worldId, {
       type: "EventResolved",
       worldId: state.worldId,
-      playerId: state.playerId,
+      playerId: actorId,
       eventId,
       outcome: {
         summary: `Событие "${kind}" разрешено`,
@@ -402,16 +429,18 @@ export class WorldStore {
     // Дроп предмета (issue 5): сокровища и сундуки дают экипировку.
     if (kind === "treasure" || kind === "chest") {
       const item = ITEMS[h % ITEMS.length]!;
-      if (!state.inventory.items.includes(item.id)) {
-        await this.grantItem(state, item.id);
+      if (!memberOf(state, actorId).inventory.items.includes(item.id)) {
+        await this.grantItem(state, actorId, item.id);
       }
     }
     await this.saveSnapshot(state);
   }
 
-  /** Добавить участника отряда (issue 24); эмитит PartyMemberAdded. */
+  /** Добавить участника отряда (issue 24); эмитит PartyMemberAdded.
+   *  Issue #10: у новичка заводится персональная запись (спавн, пустой инвентарь). */
   async addPartyMember(state: WorldState, memberId: string): Promise<void> {
     if (!state.memberIds.includes(memberId)) state.memberIds.push(memberId);
+    memberOf(state, memberId);
     await this.emit(state.worldId, {
       type: "PartyMemberAdded",
       worldId: state.worldId,
@@ -422,14 +451,16 @@ export class WorldStore {
     await this.saveSnapshot(state);
   }
 
-  /** Выбрать усиление (issue 4); эмитит PerkChosen и сохраняет снапшот. */
-  async choosePerk(state: WorldState, perkId: string): Promise<void> {
-    if (!state.hero.perks.includes(perkId)) state.hero.perks.push(perkId);
-    state.hero.pendingPerkChoice = false;
+  /** Выбрать усиление (issue 4); эмитит PerkChosen и сохраняет снапшот.
+   *  Issue #10: перки персональны — выбор уходит в запись актора. */
+  async choosePerk(state: WorldState, actorId: string, perkId: string): Promise<void> {
+    const hero = memberOf(state, actorId).hero;
+    if (!hero.perks.includes(perkId)) hero.perks.push(perkId);
+    hero.pendingPerkChoice = false;
     await this.emit(state.worldId, {
       type: "PerkChosen",
       worldId: state.worldId,
-      playerId: state.playerId,
+      playerId: actorId,
       perkId,
       occurredAt: new Date().toISOString(),
     });
@@ -440,7 +471,7 @@ export class WorldStore {
    * Разрешить событие данжа (issue 6): лут/сундук у ног в данже.
    * Награды выше мировых; treasure/chest дают предмет.
    */
-  async resolveDungeonEvent(state: WorldState, eventId: string): Promise<void> {
+  async resolveDungeonEvent(state: WorldState, actorId: string, eventId: string): Promise<void> {
     const run = state.dungeonRun!;
     const node = run.map.events.find((e) => e.id === eventId);
     if (!node || run.resolvedEvents.has(eventId)) {
@@ -450,12 +481,13 @@ export class WorldStore {
     const h = hashString(`dungeon:${eventId}`);
     const gold = 10 + (h % 25);
     const experience = 6 + (h % 15);
-    state.gold += gold;
-    state.experience += experience;
+    const dm = memberOf(state, actorId);
+    dm.gold += gold;
+    dm.experience += experience;
     await this.emit(state.worldId, {
       type: "EventResolved",
       worldId: state.worldId,
-      playerId: state.playerId,
+      playerId: actorId,
       eventId,
       outcome: {
         summary: `Данж: событие "${node.kind}" разрешено`,
@@ -465,8 +497,8 @@ export class WorldStore {
     });
     if (node.kind === "treasure" || node.kind === "chest") {
       const item = ITEMS[h % ITEMS.length]!;
-      if (!state.inventory.items.includes(item.id)) {
-        await this.grantItem(state, item.id);
+      if (!memberOf(state, actorId).inventory.items.includes(item.id)) {
+        await this.grantItem(state, actorId, item.id);
       }
     }
     await this.saveSnapshot(state);
@@ -483,26 +515,27 @@ export class WorldStore {
     run.mobPositions.set(eventId, { ...to });
   }
 
-  /** Дать предмет (issue 5); эмитит ItemGained. */
-  async grantItem(state: WorldState, itemId: string): Promise<void> {
-    if (!state.inventory.items.includes(itemId)) state.inventory.items.push(itemId);
+  /** Дать предмет (issue 5); эмитит ItemGained. Issue #10: инвентарь персонален. */
+  async grantItem(state: WorldState, actorId: string, itemId: string): Promise<void> {
+    const items = memberOf(state, actorId).inventory.items;
+    if (!items.includes(itemId)) items.push(itemId);
     await this.emit(state.worldId, {
       type: "ItemGained",
       worldId: state.worldId,
-      playerId: state.playerId,
+      playerId: actorId,
       itemId,
       occurredAt: new Date().toISOString(),
     });
     await this.saveSnapshot(state);
   }
 
-  /** Экипировать предмет (issue 5); эмитит ItemEquipped. */
-  async equipItem(state: WorldState, itemId: string, slot: EquipSlot): Promise<void> {
-    state.inventory.equipment[slot] = itemId;
+  /** Экипировать предмет (issue 5); эмитит ItemEquipped. Issue #10: персонально. */
+  async equipItem(state: WorldState, actorId: string, itemId: string, slot: EquipSlot): Promise<void> {
+    memberOf(state, actorId).inventory.equipment[slot] = itemId;
     await this.emit(state.worldId, {
       type: "ItemEquipped",
       worldId: state.worldId,
-      playerId: state.playerId,
+      playerId: actorId,
       itemId,
       slot,
       occurredAt: new Date().toISOString(),
@@ -511,14 +544,14 @@ export class WorldStore {
   }
 
   /** Снять предмет со слота (правка приёмки MVP); эмитит ItemUnequipped. */
-  async unequipItem(state: WorldState, slot: EquipSlot): Promise<void> {
+  async unequipItem(state: WorldState, actorId: string, slot: EquipSlot): Promise<void> {
     // Важно: null, а не delete — клиентская Zod-схема требует все 9 ключей,
     // удалённый ключ роняет WorldViewSchema.parse и экран зависает.
-    state.inventory.equipment[slot] = null;
+    memberOf(state, actorId).inventory.equipment[slot] = null;
     await this.emit(state.worldId, {
       type: "ItemUnequipped",
       worldId: state.worldId,
-      playerId: state.playerId,
+      playerId: actorId,
       slot,
       occurredAt: new Date().toISOString(),
     });
@@ -528,6 +561,7 @@ export class WorldStore {
   /** Применить расходник в бою (приёмка MVP): лечит игрока, тратит предмет. */
   async useConsumable(
     state: WorldState,
+    actorId: string,
     entry: CombatEntry,
     itemId: string,
     heal: number,
@@ -535,12 +569,13 @@ export class WorldStore {
     const player = entry.combat.actors.find((a) => a.id === "player");
     if (!player) throw new Error("игрок не найден в бою");
     player.hp = Math.min(player.maxHp, player.hp + heal);
-    state.inventory.items = state.inventory.items.filter((i) => i !== itemId);
+    const items = memberOf(state, actorId).inventory.items;
+    memberOf(state, actorId).inventory.items = items.filter((i) => i !== itemId);
     await this.saveCombatEntry(entry);
     await this.emit(state.worldId, {
       type: "ItemUsed",
       worldId: state.worldId,
-      playerId: state.playerId,
+      playerId: actorId,
       combatId: entry.combatId,
       itemId,
       heal,
@@ -564,14 +599,14 @@ export class WorldStore {
   }
 
   /** Создать экземпляр данжа (issue 15). Карта — детерминирована от seed. */
-  async enterDungeon(state: WorldState, eventId: string): Promise<string> {
+  async enterDungeon(state: WorldState, actorId: string, eventId: string): Promise<string> {
     const runId = randomUUID();
     const seed = `dungeon:${state.worldId}:${eventId}`;
     state.dungeonRun = createDungeonRun(runId, eventId, seed, this.exploreAround.bind(this));
     await this.emit(state.worldId, {
       type: "DungeonEntered",
       worldId: state.worldId,
-      playerId: state.playerId,
+      playerId: actorId,
       eventId,
       dungeonRunId: runId,
       occurredAt: new Date().toISOString(),
@@ -611,16 +646,13 @@ export class WorldStore {
       seed: created.seed,
       size: created.size,
       map,
-      playerPosition: map.spawn,
+      members: {},
       pendingEvents: new Map(map.events.map((e) => [e.id, e.kind])),
       resolvedEvents: new Set(),
       explored: new Set(),
       dungeonRun: null,
-      gold: 0,
-      hero: { perks: [], pendingPerkChoice: false },
-      inventory: { items: [], equipment: { ...EMPTY_EQUIPMENT } },
-      experience: 0,
     };
+    memberOf(state, state.playerId).position = { ...map.spawn };
     for (const event of log) {
       if (event.type === "WorldCreated") {
         this.exploreAround(map, map.spawn, state.explored);
@@ -663,8 +695,8 @@ function createDungeonRun(
 function applyEvent(state: WorldState, event: DomainEvent): void {
   switch (event.type) {
     case "HexEntered":
-      state.playerPosition = { q: event.q, r: event.r };
-      for (const h of hexesWithin(state.playerPosition, VISIBLE_RADIUS)) {
+      memberOf(state, event.playerId).position = { q: event.q, r: event.r };
+      for (const h of hexesWithin({ q: event.q, r: event.r }, VISIBLE_RADIUS)) {
         if (state.map.tiles[hexKey(h)]) state.explored.add(hexKey(h));
       }
       break;
@@ -680,8 +712,11 @@ function applyEvent(state: WorldState, event: DomainEvent): void {
         state.pendingEvents.delete(event.eventId);
         state.resolvedEvents.add(event.eventId);
       }
-      state.gold += event.outcome.rewards.gold;
-      state.experience += event.outcome.rewards.experience;
+      {
+        const m = memberOf(state, event.playerId);
+        m.gold += event.outcome.rewards.gold;
+        m.experience += event.outcome.rewards.experience;
+      }
       break;
     case "DungeonEntered": {
       const seed = `dungeon:${state.worldId}:${event.eventId}`;
@@ -704,27 +739,35 @@ function applyEvent(state: WorldState, event: DomainEvent): void {
       if (!state.memberIds.includes(event.memberId)) {
         state.memberIds.push(event.memberId);
       }
+      // Issue #10: у новичка сразу персональная запись (спавн, пустой инвентарь).
+      memberOf(state, event.memberId);
       break;
-    case "PerkChosen":
-      if (!state.hero.perks.includes(event.perkId)) {
-        state.hero.perks.push(event.perkId);
+    case "PerkChosen": {
+      const hero = memberOf(state, event.playerId).hero;
+      if (!hero.perks.includes(event.perkId)) {
+        hero.perks.push(event.perkId);
       }
-      state.hero.pendingPerkChoice = false;
+      hero.pendingPerkChoice = false;
       break;
-    case "ItemGained":
-      if (!state.inventory.items.includes(event.itemId)) {
-        state.inventory.items.push(event.itemId);
+    }
+    case "ItemGained": {
+      const items = memberOf(state, event.playerId).inventory.items;
+      if (!items.includes(event.itemId)) {
+        items.push(event.itemId);
       }
       break;
+    }
     case "ItemEquipped":
-      state.inventory.equipment[event.slot] = event.itemId;
+      memberOf(state, event.playerId).inventory.equipment[event.slot] = event.itemId;
       break;
     case "ItemUnequipped":
-      state.inventory.equipment[event.slot] = null;
+      memberOf(state, event.playerId).inventory.equipment[event.slot] = null;
       break;
-    case "ItemUsed":
-      state.inventory.items = state.inventory.items.filter((i) => i !== event.itemId);
+    case "ItemUsed": {
+      const m = memberOf(state, event.playerId);
+      m.inventory.items = m.inventory.items.filter((i) => i !== event.itemId);
       break;
+    }
     default:
       break;
   }
@@ -743,10 +786,14 @@ function hashString(s: string): number {
  * Проекция мира для клиента: сервер отдаёт ТОЛЬКО explored/visible гексы.
  * В активном данже проецируется карта данжа (issue 15).
  */
-export function buildWorldView(state: WorldState): WorldView {
+export function buildWorldView(state: WorldState, forPlayerId?: string): WorldView {
   const run = state.dungeonRun;
   const map = run ? run.map : state.map;
-  const position = run ? run.playerPosition : state.playerPosition;
+  // Issue #10: позиция и прогрессия — персональные: проекция собирается под
+  // запросившего игрока (фолбэк — владелец мира).
+  const who = forPlayerId ?? state.playerId;
+  const me = memberOf(state, who);
+  const position = run ? run.playerPosition : me.position;
   const explored = run ? run.explored : state.explored;
   // В данже показываем события карты данжа (мобы/лут, issue 6);
   // разрешённые — скрыты.
@@ -799,17 +846,65 @@ export function buildWorldView(state: WorldState): WorldView {
     size: state.size,
     playerPosition: position,
     hexes,
-    gold: state.gold,
-    experience: state.experience,
+    gold: me.gold,
+    experience: me.experience,
     dungeonRunId: run ? run.runId : null,
     memberIds: [...state.memberIds],
+    // Позиции отряда в мире: клиент рисует чужих героев (issue #10).
+    ...(!run
+      ? {
+          party: state.memberIds
+            .filter((id) => id !== who)
+            .map((id) => {
+              const pos = memberOf(state, id).position;
+              return { playerId: id, q: pos.q, r: pos.r };
+            }),
+        }
+      : {}),
     hero: {
-      perks: [...state.hero.perks],
-      pendingPerkChoice: state.hero.pendingPerkChoice,
+      perks: [...me.hero.perks],
+      pendingPerkChoice: me.hero.pendingPerkChoice,
     },
     inventory: {
-      items: [...state.inventory.items],
-      equipment: { ...state.inventory.equipment },
+      items: [...me.inventory.items],
+      equipment: { ...me.inventory.equipment },
     },
   };
+}
+
+/** Загрузка персональных записей участников из снапшота (issue #10);
+ *  легаси-снапшоты (единый герой владельца) мигрируются на лету. */
+function restoreMembers(snap: WorldSnapshot, map: WorldMap): Record<string, MemberState> {
+  const out: Record<string, MemberState> = {};
+  if (snap.members) {
+    for (const [id, m] of Object.entries(snap.members)) {
+      out[id] = {
+        position: { ...m.position },
+        gold: m.gold,
+        experience: m.experience,
+        hero: { perks: [...m.hero.perks], pendingPerkChoice: m.hero.pendingPerkChoice },
+        inventory: {
+          items: [...m.inventory.items],
+          // Старые записи (три слота) — недостающие слоты null.
+          equipment: { ...EMPTY_EQUIPMENT, ...m.inventory.equipment },
+        },
+      };
+    }
+    return out;
+  }
+  out[snap.playerId] = {
+    position: snap.playerPosition ? { ...snap.playerPosition } : { ...map.spawn },
+    gold: snap.gold ?? 0,
+    experience: snap.experience ?? 0,
+    hero: snap.hero
+      ? { perks: [...snap.hero.perks], pendingPerkChoice: snap.hero.pendingPerkChoice }
+      : { perks: [], pendingPerkChoice: false },
+    inventory: snap.inventory
+      ? {
+          items: [...snap.inventory.items],
+          equipment: { ...EMPTY_EQUIPMENT, ...snap.inventory.equipment },
+        }
+      : { items: [], equipment: { ...EMPTY_EQUIPMENT } },
+  };
+  return out;
 }

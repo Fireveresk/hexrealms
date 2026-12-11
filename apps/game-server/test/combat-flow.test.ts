@@ -24,7 +24,7 @@ import {
 } from "@hexrealms/game-contracts";
 import { createGameServer } from "../src/main.js";
 import { CommandHandler } from "../src/commands.js";
-import { DUNGEON_RADIUS, WorldStore } from "../src/store.js";
+import { DUNGEON_RADIUS, WorldStore, memberOf } from "../src/store.js";
 
 let server: ReturnType<typeof createGameServer>;
 let base: string;
@@ -132,7 +132,7 @@ describe("issue 14: ResolveEvent по контексту", () => {
     const dungeon = state.map.events.find((e) => e.kind === "dungeon");
     expect(dungeon).toBeDefined();
     // Телепорт на вход (в тесте допустимо — движение покрыто отдельно).
-    state.playerPosition = { q: dungeon!.q, r: dungeon!.r };
+    memberOf(state, "p1").position = { q: dungeon!.q, r: dungeon!.r };
     const r = await handler.execute(
       { type: "ResolveEvent", worldId: state.worldId, eventId: dungeon!.id },
       "p1",
@@ -151,11 +151,11 @@ describe("issue 16: полный боевой цикл (победа)", () => {
     expect(battle).toBeDefined();
 
     // Гарантированная победа: 101 уровень (мутируем состояние до старта боя).
-    state.experience = 10000;
-    state.playerPosition = { q: battle!.q, r: battle!.r };
+    memberOf(state, "hero").experience = 10000;
+    memberOf(state, "hero").position = { q: battle!.q, r: battle!.r };
 
-    const goldBefore = state.gold;
-    const expBefore = state.experience;
+    const goldBefore = memberOf(state, "hero").gold;
+    const expBefore = memberOf(state, "hero").experience;
 
     const started = await handler.execute(
       { type: "ResolveEvent", worldId: state.worldId, eventId: battle!.id },
@@ -196,8 +196,8 @@ describe("issue 16: полный боевой цикл (победа)", () => {
     expect(last!.state).toBe("victory");
     expect(last!.rewards).toBeDefined();
     // Награды начислены в состояние мира.
-    expect(state.gold).toBe(goldBefore + last!.rewards!.gold);
-    expect(state.experience).toBe(expBefore + last!.rewards!.experience);
+    expect(memberOf(state, "hero").gold).toBe(goldBefore + last!.rewards!.gold);
+    expect(memberOf(state, "hero").experience).toBe(expBefore + last!.rewards!.experience);
     // Событие боя разрешено.
     expect(state.pendingEvents.has(battle!.id)).toBe(false);
     expect(state.resolvedEvents.has(battle!.id)).toBe(true);

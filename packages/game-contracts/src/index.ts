@@ -585,9 +585,19 @@ export const WorldViewSchema = z
     /** Активный забег данжа (issue 15); клиент восстанавливает кнопку
      * портала после reload. null — игрок в мире. */
     dungeonRunId: z.string().uuid().nullable(),
-    /** Участники отряда (issue 24): владелец первым; ходы свободные —
-     * любой участник двигает общую позицию отряда. */
+    /** Участники отряда (issue 24): владелец первым. */
     memberIds: z.array(z.string().uuid()),
+    /** Позиции отряда на карте (issue #10): каждый участник ходит сам,
+     * клиент рисует чужих героев по их позициям. Только в мире (не в данже). */
+    party: z
+      .array(
+        z.object({
+          playerId: z.string().uuid(),
+          q: z.number().int(),
+          r: z.number().int(),
+        }),
+      )
+      .optional(),
     /** Герой и прогрессия (issue 4): выбранные усиления и ожидающий выбор. */
     hero: z.object({
       perks: z.array(z.string()),

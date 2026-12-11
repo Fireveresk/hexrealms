@@ -11,7 +11,7 @@ import {
 } from "@hexrealms/game-domain";
 import { CommandHandler } from "../src/commands.js";
 import { MemoryPersistence } from "../src/persistence/index.js";
-import { WorldStore, type WorldState } from "../src/store.js";
+import { WorldStore, memberOf, type WorldState } from "../src/store.js";
 
 /** Детерминированно подбирает сид, в котором есть событие нужного вида. */
 function seedWithEvent(kind: WorldEventKind): string {
@@ -43,7 +43,7 @@ async function resolveAt(
 ): Promise<{ eventId: string; events: Array<{ type: string; itemId?: string }> }> {
   const event = ctx.state.map.events.find((e) => e.kind === kind && ctx.state.pendingEvents.has(e.id))!;
   expect(event, `событие kind=${kind} должно существовать`).toBeDefined();
-  ctx.state.playerPosition = { q: event.q, r: event.r };
+  memberOf(ctx.state, "hero").position = { q: event.q, r: event.r };
   const r = await ctx.handler.execute(
     { type: "ResolveEvent", worldId: ctx.state.worldId, eventId: event.id },
     "hero",
@@ -61,7 +61,7 @@ describe("инвентарь (issue 5)", () => {
       const gained = events.find((e) => e.type === "ItemGained");
       expect(gained).toBeDefined();
       expect(gained!.itemId).toBeDefined();
-      expect(ctx.state.inventory.items).toContain(gained!.itemId);
+      expect(memberOf(ctx.state, "hero").inventory.items).toContain(gained!.itemId);
       expect(itemById(gained!.itemId!)).toBeDefined();
     }
   });
@@ -71,7 +71,7 @@ describe("инвентарь (issue 5)", () => {
     const { events } = await resolveAt(ctx, "battle");
     // battle разрешается в CombatStarted, не в EventResolved.
     expect(events.some((e) => e.type === "ItemGained")).toBe(false);
-    expect(ctx.state.inventory.items).toEqual([]);
+    expect(memberOf(ctx.state, "hero").inventory.items).toEqual([]);
   });
 
   it("экипировка: EquipItem → ItemEquipped, слот занят, замена работает", async () => {
@@ -93,31 +93,31 @@ describe("инвентарь (issue 5)", () => {
     );
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.events.some((e) => e.type === "ItemEquipped")).toBe(true);
-    expect(ctx.state.inventory.equipment[slot]).toBe(itemId);
+    expect(memberOf(ctx.state, "hero").inventory.equipment[slot]).toBe(itemId);
 
     // Дать второй предмет принудительно (в тесте допустимо) и заменить.
-    await ctx.store.grantItem(ctx.state, "chainmail");
+    await ctx.store.grantItem(ctx.state, "hero", "chainmail");
     const r2 = await ctx.handler.execute(
       { type: "EquipItem", worldId: ctx.state.worldId, itemId: "chainmail" },
       "hero",
     );
     expect(r2.ok).toBe(true);
-    expect(ctx.state.inventory.equipment.armor).toBe("chainmail");
+    expect(memberOf(ctx.state, "hero").inventory.equipment.armor).toBe("chainmail");
 
     // Replay: экипировка восстановлена из персистентности.
     const store2 = new WorldStore(ctx.persistence);
     const restored = (await store2.get(ctx.state.worldId))!;
-    expect(restored.inventory.equipment.armor).toBe("chainmail");
-    expect(restored.inventory.items).toContain(itemId);
+    expect(memberOf(restored, "hero").inventory.equipment.armor).toBe("chainmail");
+    expect(memberOf(restored, "hero").inventory.items).toContain(itemId);
   });
 
   it("экипировка меняет статы в бою", async () => {
     const ctx = await setup(seedWithEvent("battle"));
-    await ctx.store.grantItem(ctx.state, "rusty-sword");
-    await ctx.store.equipItem(ctx.state, "rusty-sword", "weapon");
+    await ctx.store.grantItem(ctx.state, "hero", "rusty-sword");
+    await ctx.store.equipItem(ctx.state, "hero", "rusty-sword", "weapon");
 
     const battle = ctx.state.map.events.find((e) => e.kind === "battle")!;
-    ctx.state.playerPosition = { q: battle.q, r: battle.r };
+    memberOf(ctx.state, "hero").position = { q: battle.q, r: battle.r };
     const r = await ctx.handler.execute(
       { type: "ResolveEvent", worldId: ctx.state.worldId, eventId: battle.id },
       "hero",
@@ -141,10 +141,10 @@ describe("инвентарь (issue 5)", () => {
       { type: "EquipItem", worldId: ctx.state.worldId, itemId },
       "hero",
     );
-    expect(ctx.state.inventory.equipment[slot]).toBe(itemId);
+    expect(memberOf(ctx.state, "hero").inventory.equipment[slot]).toBe(itemId);
 
     // Снять неэкипированный предмет — отказ.
-    await ctx.store.grantItem(ctx.state, "chainmail");
+    await ctx.store.grantItem(ctx.state, "hero", "chainmail");
     const bad = await ctx.handler.execute(
       { type: "UnequipItem", worldId: ctx.state.worldId, itemId: "chainmail" },
       "hero",
@@ -158,11 +158,11 @@ describe("инвентарь (issue 5)", () => {
     );
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.events.some((e) => e.type === "ItemUnequipped")).toBe(true);
-    expect(ctx.state.inventory.equipment[slot]).toBeFalsy();
-    expect(ctx.state.inventory.items).toContain(itemId);
+    expect(memberOf(ctx.state, "hero").inventory.equipment[slot]).toBeFalsy();
+    expect(memberOf(ctx.state, "hero").inventory.items).toContain(itemId);
     // Регрессия: слот обнуляется в null, а не удаляется — иначе клиентская
     // Zod-схема (все 9 ключей обязательны) роняет parse view после снятия.
-    expect(Object.keys(ctx.state.inventory.equipment).sort()).toEqual(
+    expect(Object.keys(memberOf(ctx.state, "hero").inventory.equipment).sort()).toEqual(
       EQUIP_SLOTS.toSorted(),
     );
 
@@ -170,13 +170,13 @@ describe("инвентарь (issue 5)", () => {
     const store2 = new WorldStore(ctx.persistence);
     const restored = (await store2.get(ctx.state.worldId))!;
     // Слитый со старыми снапшотами стейт отдаёт null вместо undefined.
-    expect(restored.inventory.equipment[slot]).toBeNull();
+    expect(memberOf(restored, "hero").inventory.equipment[slot]).toBeNull();
   });
 
   it("расходник: UseItem лечит в бою, тратит предмет, без боя — отказ", async () => {
     const ctx = await setup(seedWithEvent("battle"));
-    await ctx.store.grantItem(ctx.state, "healing-potion");
-    await ctx.store.grantItem(ctx.state, "rusty-sword");
+    await ctx.store.grantItem(ctx.state, "hero", "healing-potion");
+    await ctx.store.grantItem(ctx.state, "hero", "rusty-sword");
 
     // Вне боя расходник не применяется.
     const noCombat = await ctx.handler.execute(
@@ -196,7 +196,7 @@ describe("инвентарь (issue 5)", () => {
 
     // Начать бой.
     const battle = ctx.state.map.events.find((e) => e.kind === "battle")!;
-    ctx.state.playerPosition = { q: battle.q, r: battle.r };
+    memberOf(ctx.state, "hero").position = { q: battle.q, r: battle.r };
     const r = await ctx.handler.execute(
       { type: "ResolveEvent", worldId: ctx.state.worldId, eventId: battle.id },
       "hero",
@@ -223,13 +223,13 @@ describe("инвентарь (issue 5)", () => {
     const after = (await ctx.store.getCombat(started.combatId as string))!;
     const healed = after.combat.actors.find((a) => a.id === "player")!;
     expect(healed.hp).toBe(Math.min(healed.maxHp, 5 + 12));
-    expect(ctx.state.inventory.items).not.toContain("healing-potion");
+    expect(memberOf(ctx.state, "hero").inventory.items).not.toContain("healing-potion");
     // Не расходный предмет остался нетронутым.
-    expect(ctx.state.inventory.items).toContain("rusty-sword");
+    expect(memberOf(ctx.state, "hero").inventory.items).toContain("rusty-sword");
 
     // Replay: предмет не вернулся после перезагрузки стейта.
     const store2 = new WorldStore(ctx.persistence);
     const restored = (await store2.get(ctx.state.worldId))!;
-    expect(restored.inventory.items).not.toContain("healing-potion");
+    expect(memberOf(restored, "hero").inventory.items).not.toContain("healing-potion");
   });
 });

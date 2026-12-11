@@ -43,6 +43,8 @@ export const worlds = pgTable("worlds", {
   gold: integer("gold").notNull().default(0),
   experience: integer("experience").notNull().default(0),
   memberIds: jsonb("member_ids").$type<string[]>().notNull().default([]),
+  /** Персональные состояния участников (issue #10). */
+  members: jsonb("members").$type<WorldSnapshot["members"]>(),
   hero: jsonb("hero").$type<WorldSnapshot["hero"]>(),
   inventory: jsonb("inventory").$type<WorldSnapshot["inventory"]>(),
   eventCount: integer("event_count").notNull().default(0),
@@ -108,6 +110,7 @@ CREATE TABLE IF NOT EXISTS worlds (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE worlds ADD COLUMN IF NOT EXISTS member_ids jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE worlds ADD COLUMN IF NOT EXISTS members jsonb;
 -- Старые миры: отряд = владелец (member_ids='[]' до миграции быть не могло
 -- валидно: владелец всегда участник).
 UPDATE worlds SET member_ids = jsonb_build_array(player_id::text) WHERE member_ids = '[]'::jsonb;
@@ -195,6 +198,10 @@ export class PostgresPersistence implements Persistence {
   }
 
   async saveSnapshot(s: WorldSnapshot): Promise<void> {
+    // Issue #10: легаси-колонки (position/gold/hero/…) заполняем из записи
+    // владельца — новая структура живёт в members.
+    const owner = s.members?.[s.playerId];
+    const position = owner?.position ?? s.playerPosition ?? { q: 0, r: 0 };
     await this.db
       .insert(worlds)
       .values({
@@ -202,16 +209,17 @@ export class PostgresPersistence implements Persistence {
         playerId: s.playerId,
         seed: s.seed,
         size: s.size,
-        positionQ: s.playerPosition.q,
-        positionR: s.playerPosition.r,
+        positionQ: position.q,
+        positionR: position.r,
         explored: s.explored,
         resolvedEvents: s.resolvedEvents,
         dungeonRun: s.dungeonRun,
-        gold: s.gold,
-        experience: s.experience,
+        gold: owner?.gold ?? s.gold ?? 0,
+        experience: owner?.experience ?? s.experience ?? 0,
         memberIds: s.memberIds,
-        hero: s.hero,
-        inventory: s.inventory,
+        members: s.members,
+        hero: owner?.hero ?? s.hero,
+        inventory: owner?.inventory ?? s.inventory,
         eventCount: s.eventCount,
         updatedAt: new Date(),
       })
@@ -221,16 +229,17 @@ export class PostgresPersistence implements Persistence {
           playerId: s.playerId,
           seed: s.seed,
           size: s.size,
-          positionQ: s.playerPosition.q,
-          positionR: s.playerPosition.r,
+          positionQ: position.q,
+          positionR: position.r,
           explored: s.explored,
           resolvedEvents: s.resolvedEvents,
           dungeonRun: s.dungeonRun,
-          gold: s.gold,
-          experience: s.experience,
+          gold: owner?.gold ?? s.gold ?? 0,
+          experience: owner?.experience ?? s.experience ?? 0,
           memberIds: s.memberIds,
-          hero: s.hero,
-          inventory: s.inventory,
+          members: s.members,
+          hero: owner?.hero ?? s.hero,
+          inventory: owner?.inventory ?? s.inventory,
           eventCount: s.eventCount,
           updatedAt: new Date(),
         },
@@ -247,6 +256,7 @@ export class PostgresPersistence implements Persistence {
       seed: row.seed,
       size: row.size as WorldSnapshot["size"],
       playerPosition: { q: row.positionQ, r: row.positionR },
+      members: row.members ?? undefined,
       explored: row.explored,
       resolvedEvents: row.resolvedEvents,
       dungeonRun: row.dungeonRun ?? null,
@@ -270,6 +280,7 @@ export class PostgresPersistence implements Persistence {
       seed: row.seed,
       size: row.size as WorldSnapshot["size"],
       playerPosition: { q: row.positionQ, r: row.positionR },
+      members: row.members ?? undefined,
       explored: row.explored,
       resolvedEvents: row.resolvedEvents,
       dungeonRun: row.dungeonRun ?? null,

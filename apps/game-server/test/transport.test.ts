@@ -13,7 +13,7 @@ import {
 import type { DomainEvent, WorldView } from "@hexrealms/game-contracts";
 import { createGameServer } from "../src/main.js";
 import { CommandHandler } from "../src/commands.js";
-import { WorldStore, VISIBLE_RADIUS, buildWorldView } from "../src/store.js";
+import { WorldStore, VISIBLE_RADIUS, buildWorldView, memberOf } from "../src/store.js";
 import { MemoryPersistence } from "../src/persistence/index.js";
 
 let server: ReturnType<typeof createGameServer>;
@@ -157,7 +157,7 @@ describe("fog of war: сервер не отдаёт скрытое", () => {
     for (const h of view.hexes) {
       if (h.event) {
         expect(h.fog).toBe("visible");
-        expect(hexDistance(h, state.playerPosition)).toBeLessThanOrEqual(VISIBLE_RADIUS);
+        expect(hexDistance(h, memberOf(state, "anon").position)).toBeLessThanOrEqual(VISIBLE_RADIUS);
       }
     }
 
@@ -186,7 +186,7 @@ describe("event sourcing: replay", () => {
     // kind (не battle/dungeon), чтобы событие джерналилось по-старому.
     // Дорога — честными MoveTo, чтобы позиция попала в журнал (паритет replay).
     const node = state.map.events.find((e) => e.kind !== "battle" && e.kind !== "dungeon")!;
-    const path = findPath(state.playerPosition, node, {
+    const path = findPath(memberOf(state, "anon").position, node, {
       isPassable: (h) => state.map.tiles[hexKey(h)]?.passable ?? false,
     });
     expect(path).not.toBeNull();
@@ -197,9 +197,9 @@ describe("event sourcing: replay", () => {
     await handler.execute({ type: "ResolveEvent", worldId: state.worldId, eventId }, "anon");
 
     const replayed = store.replay(state.worldId, store.getEvents(state.worldId));
-    expect(replayed.playerPosition).toEqual(state.playerPosition);
-    expect(replayed.gold).toBe(state.gold);
-    expect(replayed.experience).toBe(state.experience);
+    expect(replayed.members["anon"]!.position).toEqual(memberOf(state, "anon").position);
+    expect(replayed.members["anon"]!.gold).toBe(memberOf(state, "anon").gold);
+    expect(replayed.members["anon"]!.experience).toBe(memberOf(state, "anon").experience);
     expect([...replayed.resolvedEvents]).toEqual([...state.resolvedEvents]);
     expect(replayed.explored.size).toBe(state.explored.size);
   });
@@ -210,7 +210,7 @@ describe("event sourcing: replay", () => {
     const handler = new CommandHandler(store);
     // Issue 14: стоим на гексе события; наградный kind — разрешение сразу.
     const node = state.map.events.find((e) => e.kind !== "battle" && e.kind !== "dungeon")!;
-    state.playerPosition = { q: node.q, r: node.r };
+    memberOf(state, "anon").position = { q: node.q, r: node.r };
     const eventId = node.id;
 
     const first = await handler.execute({ type: "ResolveEvent", worldId: state.worldId, eventId }, "anon");
@@ -249,7 +249,7 @@ describe("идемпотентность команд (issue 12)", () => {
       .filter((e) => e.type === "HexEntered");
     expect(hexes).toHaveLength(1);
     // Позиция — одна попытка движения (не две).
-    expect(state.playerPosition).toEqual({ q: 1, r: 0 });
+    expect(memberOf(state, "p1").position).toEqual({ q: 1, r: 0 });
   });
 
   it("команды без commandId исполняются как раньше", async () => {
@@ -277,7 +277,7 @@ describe("владение миром и resume (issues 10–11)", () => {
     );
     expect(foreign.ok).toBe(false);
     if (!foreign.ok) expect(foreign.rejection.code).toBe("invalid_command");
-    expect(state.playerPosition).toEqual({ q: 0, r: 0 });
+    expect(memberOf(state, "owner").position).toEqual({ q: 0, r: 0 });
   });
 
   it("resume: новый серверный процесс на той же персистентности восстанавливает мир", async () => {

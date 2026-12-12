@@ -619,6 +619,9 @@ export const HexViewSchema = z
         kind: WorldEventKindSchema,
         /** Сколько врагов в бою (колода спрайтов на карте, приёмка MVP). */
         enemies: z.number().int().min(1).optional(),
+        /** Типы врагов (issue #16): имена из theme.enemyNames в порядке
+         *  боя — клиент рисует модельку каждого врага, а не общий тир. */
+        enemyTypes: z.array(z.string().min(1)).optional(),
       })
       .strict()
       .optional(),

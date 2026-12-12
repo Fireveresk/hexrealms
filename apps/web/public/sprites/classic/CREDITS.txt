@@ -30,3 +30,8 @@ hero-hands.png, hero-legs.png, hero-belt.png, hero-amulet.png,
 hero-earrings.png) and the bare base body (hero.png, issue #13):
   Original pixel art created for HEXREALMS, layered pixel-in-pixel.
   Also dedicated to the public domain (CC0 1.0).
+
+Generated enemy models (enemy-0.png … enemy-4.png, issue #16:
+goblin / wolf / bandit / skeleton / harpy by theme.enemyNames order):
+  Original pixel art created for HEXREALMS (tools/draw-enemies.py).
+  Also dedicated to the public domain (CC0 1.0).

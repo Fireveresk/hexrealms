@@ -201,3 +201,28 @@ describe("реестр: регистрация и подмена по packId", (
     expect(resolved.enemyCountBonus).toBe(0); // дефолт из схемы
   });
 });
+
+describe("модельки врагов (issue #16)", () => {
+  it("enemySpriteSlot: имя/имя с номером → enemy-N, неизвестное — null", async () => {
+    const { enemySpriteSlot } = await import("../src/theme.js");
+    const theme = createDefaultRegistry().getTheme(DEFAULT_PACK_ID);
+    // Имена боя приходят с порядковым номером («Гоблин 1»).
+    expect(enemySpriteSlot(theme, "Гоблин")).toBe("enemy-0");
+    expect(enemySpriteSlot(theme, "Гоблин 1")).toBe("enemy-0");
+    expect(enemySpriteSlot(theme, "Волк 2")).toBe("enemy-1");
+    expect(enemySpriteSlot(theme, "Гарпия")).toBe("enemy-4");
+    // PvP-имена и мусор — null (фолбэк на тир).
+    expect(enemySpriteSlot(theme, "Герой · соперник 3 ур.")).toBeNull();
+    expect(enemySpriteSlot(theme, "Дракон")).toBeNull();
+  });
+
+  it("тема без слота enemy-N (кастомный пак) — null, а не падение", async () => {
+    const { enemySpriteSlot } = await import("../src/theme.js");
+    const theme: ThemePack = {
+      ...defaultTheme,
+      enemyNames: ["Тень", "Призрак", "Вурдалак"],
+      sprites: { "enemy-t1": { type: "image", src: "/x.png" } },
+    };
+    expect(enemySpriteSlot(theme, "Тень")).toBeNull();
+  });
+});

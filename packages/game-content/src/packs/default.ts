@@ -52,6 +52,12 @@ export const defaultTheme: ThemePack = {
     "enemy-t1": { type: "image", src: "/sprites/classic/enemy-t1.png" },
     "enemy-t2": { type: "image", src: "/sprites/classic/enemy-t2.png" },
     "enemy-t3": { type: "image", src: "/sprites/classic/enemy-t3.png" },
+    // Модельки врагов (issue #16): порядок = enemyNames выше.
+    "enemy-0": { type: "image", src: "/sprites/classic/enemy-0.png" },
+    "enemy-1": { type: "image", src: "/sprites/classic/enemy-1.png" },
+    "enemy-2": { type: "image", src: "/sprites/classic/enemy-2.png" },
+    "enemy-3": { type: "image", src: "/sprites/classic/enemy-3.png" },
+    "enemy-4": { type: "image", src: "/sprites/classic/enemy-4.png" },
     dungeon: { type: "image", src: "/sprites/classic/dungeon.png" },
     treasure: { type: "image", src: "/sprites/classic/treasure.png" },
     chest: { type: "image", src: "/sprites/classic/chest.png" },

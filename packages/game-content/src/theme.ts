@@ -29,6 +29,13 @@ export const SPRITE_SLOTS = [
   "enemy-t1",
   "enemy-t2",
   "enemy-t3",
+  // Модельки врагов (issue #16): enemy-N — N-й тип из theme.enemyNames
+  // (дефолтный пак: 0 Гоблин, 1 Волк, 2 Разбойник, 3 Скелет, 4 Гарпия).
+  "enemy-0",
+  "enemy-1",
+  "enemy-2",
+  "enemy-3",
+  "enemy-4",
   "dungeon",
   "treasure",
   "chest",
@@ -62,6 +69,19 @@ export type ThemePack = z.infer<typeof ThemePackSchema>;
 /** Спрайт слота из темы; undefined — рисовать фолбэк. */
 export function themeSprite(theme: ThemePack, slot: SpriteSlot): SpriteDef | undefined {
   return theme.sprites?.[slot];
+}
+
+/**
+ * Слот модельки врага по имени (issue #16): индекс имени в theme.enemyNames
+ * → `enemy-N`. Имя из боя вида «Гоблин 1» — сравниваем по префиксу, т.к.
+ * сервер добавляет порядковый номер. Неизвестное имя — null (фолбэк на
+ * старые тир-слоты `enemy-tX`).
+ */
+export function enemySpriteSlot(themePack: ThemePack, enemyName: string): SpriteSlot | null {
+  const idx = themePack.enemyNames.findIndex((n) => enemyName === n || enemyName.startsWith(`${n} `));
+  if (idx < 0) return null;
+  const slot = `enemy-${idx}` as SpriteSlot;
+  return themePack.sprites?.[slot] ? slot : null;
 }
 
 /** Ключи словаря, которые engine и клиент обязаны найти в теме. */

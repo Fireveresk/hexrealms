@@ -6,7 +6,7 @@
 import Phaser from "phaser";
 import { hexKey, type Terrain } from "@hexrealms/game-domain";
 import type { WorldEventKind, WorldView } from "@hexrealms/game-contracts";
-import { hexToInt, type SpriteSlot } from "@hexrealms/game-content";
+import { enemySpriteSlot, hexToInt, type SpriteSlot } from "@hexrealms/game-content";
 import { legalMoveTargets } from "../game/moves.js";
 import { playerAvatarLayers } from "../game/avatar.js";
 import { theme } from "../content.js";
@@ -189,16 +189,18 @@ export class WorldScene extends Phaser.Scene {
       // Маркер события (сервер отдаёт только visible): спрайт слота из
       // темы (GH #2), при его отсутствии — жёлтый круг как раньше.
       // GH #3: «опасные» события (бой/данж/пещера) пульсируют.
-      // Бой (приёмка MVP): вместо жёлтого круга — спрайт(ы) врага;
-      // группа выглядит как колода: веер с наложением.
+      // Бой (issue #16): каждый враг — своя моделька (enemy-N по типу из
+      // события); без типов — старый тир-фолбэк. Группа — веер с наложением.
       if (hex.event) {
         if (hex.event.kind === "battle") {
           const count = Math.min(3, hex.event.enemies ?? 1);
           let tier = 0;
           for (let i = 0; i < hex.event.id.length; i++) tier += hex.event.id.charCodeAt(i);
-          const slot = `enemy-t${(tier % 3) + 1}` as SpriteSlot;
+          const tierSlot = `enemy-t${(tier % 3) + 1}` as SpriteSlot;
+          const types = hex.event.enemyTypes ?? [];
           let drew = false;
           for (let i = 0; i < count; i++) {
+            const slot = (types[i] ? enemySpriteSlot(theme, types[i]!) : null) ?? tierSlot;
             const spread = (i - (count - 1) / 2) * 7;
             const lift = i % 2 === 0 ? -1 : 1;
             const sprite = addSlotImage(this, slot, x + spread, y + lift - 2);

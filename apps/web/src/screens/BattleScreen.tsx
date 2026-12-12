@@ -7,7 +7,7 @@
  */
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { EQUIP_SLOTS, PERKS, itemById, perkById } from "@hexrealms/game-domain";
-import { themeSprite, type SpriteSlot, type ThemePack } from "@hexrealms/game-content";
+import { enemySpriteSlot, themeSprite, type SpriteSlot, type ThemePack } from "@hexrealms/game-content";
 import { gameStore, useGameStore } from "../game/store.js";
 import { playerAvatarLayers } from "../game/avatar.js";
 import { theme } from "../content.js";
@@ -19,13 +19,22 @@ function enemySlot(maxHp: number): SpriteSlot {
   return (`enemy-t${tier}`) as SpriteSlot;
 }
 
-/** Аватар актёра: спрайт слота из темы (GH #2); без слота — null. */
+/** Аватар актёра: спрайт слота из темы (GH #2); без слота — null.
+ *  Враг (issue #16): моделька по имени («Гоблин 1» → enemy-N), фолбэк — тир. */
 function actorAvatarSrc(
   themePack: ThemePack,
   side: "player" | "enemy",
   maxHp: number,
+  enemyName?: string,
 ): string | null {
-  const def = themeSprite(themePack, side === "player" ? "hero" : enemySlot(maxHp));
+  let slot: SpriteSlot;
+  if (side === "player") {
+    slot = "hero";
+  } else {
+    slot =
+      (enemyName ? enemySpriteSlot(themePack, enemyName) : null) ?? enemySlot(maxHp);
+  }
+  const def = themeSprite(themePack, slot);
   return def?.type === "image" ? def.src : null;
 }
 
@@ -170,11 +179,12 @@ export function BattleScreen() {
           const floaters = floatersByTarget.get(actor.id) ?? [];
           // PvP: оба бойца — герои, спрайт «hero» у обоих (issue #8).
           const spriteSide = combat.pvp ? "player" : actor.side;
+          const avatarSrc = actorAvatarSrc(theme, spriteSide, actor.maxHp, actor.name);
           const avatarLayers =
             (actor.side === "player" || (combat.pvp && actor.id === yourActorId)) && view
               ? playerAvatarLayers(theme, view.inventory.equipment)
-              : actorAvatarSrc(theme, spriteSide, actor.maxHp)
-                ? [actorAvatarSrc(theme, spriteSide, actor.maxHp)!]
+              : avatarSrc
+                ? [avatarSrc]
                 : null;
           return (
             <div

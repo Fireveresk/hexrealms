@@ -12,6 +12,7 @@ import {
   battleDifficulty,
   generateCampaign,
   generateWorld,
+  hashSeed,
   hexDistance,
   hexKey,
   hexesWithin,
@@ -958,10 +959,22 @@ export function lootIndex(eventId: string): number {
 }
 
 /**
+ * Контент для проекции: имена врагов из активного пака (issue #16).
+ * Без него типы врагов не заполняются — клиент рисует старый тир-фолбэк.
+ */
+export interface ViewContent {
+  enemyNames: string[];
+}
+
+/**
  * Проекция мира для клиента: сервер отдаёт ТОЛЬКО explored/visible гексы.
  * В активном данже проецируется карта данжа (issue 15).
  */
-export function buildWorldView(state: WorldState, forPlayerId?: string): WorldView {
+export function buildWorldView(
+  state: WorldState,
+  forPlayerId?: string,
+  content?: ViewContent,
+): WorldView {
   const run = state.dungeonRun;
   const map = run ? run.map : state.map;
   // Issue #10: позиция и прогрессия — персональные: проекция собирается под
@@ -1013,7 +1026,18 @@ export function buildWorldView(state: WorldState, forPlayerId?: string): WorldVi
         // Число врагов — от расстояния до спавна, детерминизм как в
         // commands.startBattle (battleDifficulty).
         const map = run ? run.map : state.map;
-        view.event.enemies = battleDifficulty(seedStr, hexDistance(map.spawn, tile)).count;
+        const diff = battleDifficulty(seedStr, hexDistance(map.spawn, tile));
+        view.event.enemies = diff.count;
+        // Типы врагов (issue #16): та же формула, что в commands.startBattle
+        // — моделька на карте совпадает с реальным составом боя.
+        if (content && content.enemyNames.length > 0) {
+          const h = hashSeed(seedStr);
+          const names = content.enemyNames;
+          view.event.enemyTypes = Array.from(
+            { length: diff.count },
+            (_, i) => names[(h >>> (i * 4)) % names.length]!,
+          );
+        }
       }
     }
     hexes.push(view);

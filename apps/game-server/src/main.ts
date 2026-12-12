@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, type WebSocket } from "ws";
 import { CommandSchema, PROTOCOL_VERSION } from "@hexrealms/game-contracts";
+import { createDefaultRegistry, DEFAULT_PACK_ID } from "@hexrealms/game-content";
 import { CommandHandler } from "./commands.js";
 import { buildCombatView } from "./combat-projection.js";
 import { WorldStore, buildWorldView } from "./store.js";
@@ -61,9 +62,11 @@ export function createGameServer(options: GameServerOptions = {}) {
   const persistence = options.persistence ?? new MemoryPersistence();
   const store = new WorldStore(persistence);
   // Активный контент-пак (issue 3): packId из env, дефолт — "classic".
-  const handler = new CommandHandler(store, {
-    ...(process.env.CONTENT_PACK ? { packId: process.env.CONTENT_PACK } : {}),
-  });
+  const contentRegistry = createDefaultRegistry();
+  const packId = process.env.CONTENT_PACK ?? DEFAULT_PACK_ID;
+  const handler = new CommandHandler(store, { registry: contentRegistry, packId });
+  // Контент проекции (issue #16): имена врагов → типы на гексах карты.
+  const viewContent = { enemyNames: contentRegistry.getTheme(packId).enemyNames };
   const players = options.players ?? new MemoryPlayerDirectory();
 
   const getJwks = createJwksClient(
@@ -272,7 +275,7 @@ export function createGameServer(options: GameServerOptions = {}) {
         res.end(JSON.stringify({ error: "мир не найден" }));
         return;
       }
-      res.end(JSON.stringify(buildWorldView(state, playerId)));
+      res.end(JSON.stringify(buildWorldView(state, playerId, viewContent)));
       return;
     }
 

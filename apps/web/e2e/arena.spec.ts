@@ -4,6 +4,7 @@
  * Полный PvP 1v1 покрыт серверными тестами (test/arena.test.ts).
  */
 import { expect, test } from "playwright/test";
+import { API } from "./helpers";
 
 const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -12,7 +13,7 @@ test("арена: спарринг с ботом → бой → атака → �
   await page.setViewportSize({ width: 1280, height: 720 });
 
   // Регистрация через API напрямую в сервер, токен — в storage до загрузки.
-  const res = await request.post("http://localhost:7101/v1/auth/register", {
+  const res = await request.post(`${API}/v1/auth/register`, {
     data: { email: `arena-${suffix}@e2e.hexrealms`, password: "пароль-123456" },
   });
   expect(res.ok()).toBe(true);

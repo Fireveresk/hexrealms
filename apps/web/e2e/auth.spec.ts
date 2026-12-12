@@ -4,6 +4,7 @@
  * Сетевой режим открывает арену PvP (issue #8), кампания — заглушка #12.
  */
 import { expect, test } from "playwright/test";
+import { API } from "./helpers";
 
 const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -47,7 +48,7 @@ test("регистрация через UI → меню → одиночный �
 
 test("вход существующего игрока: токен резюмит мир без меню", async ({ page, request }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  const res = await request.post("http://localhost:7101/v1/auth/register", {
+  const res = await request.post(`${API}/v1/auth/register`, {
     data: { email: `resume-${suffix}@e2e.hexrealms`, password: "пароль-123456" },
   });
   const { token } = (await res.json()) as { token: string };

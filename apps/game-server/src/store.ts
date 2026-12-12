@@ -240,6 +240,7 @@ export class WorldStore {
         const run = snap.dungeonRun;
         if (!run) return null;
         const map = generateWorld(run.seed, { radius: DUNGEON_RADIUS });
+        stripNestedDungeons(map);
         // Позиции мобов из снапшота перекрывают стартовые из генерации.
         const mobPositions = new Map(Object.entries(run.mobPositions ?? {}));
         for (const event of map.events) {
@@ -798,6 +799,16 @@ export class WorldStore {
   }
 }
 
+/**
+ * Вложенные двери данжа не поддерживаем (issue #18): дверь внутри данжа
+ * недостижима (EnterDungeon отклоняется при активном забеге), а при входе
+ * затирала бы текущий забег. Фильтр идёт ПОСЛЕ генерации: rng-последовательность
+ * и id событий не меняются, снапшоты старых забегов остаются валидными.
+ */
+function stripNestedDungeons(map: WorldMap): void {
+  map.events = map.events.filter((e) => e.kind !== "dungeon");
+}
+
 /** Сборка состояния забега данжа: карта, обзор, моб-позиции (issue 6). */
 function createDungeonRun(
   runId: string,
@@ -806,6 +817,7 @@ function createDungeonRun(
   explore: (map: WorldMap, position: { q: number; r: number }, explored: Set<string>) => void,
 ): DungeonRunState {
   const map = generateWorld(seed, { radius: DUNGEON_RADIUS });
+  stripNestedDungeons(map);
   const explored = new Set<string>();
   explore(map, map.spawn, explored);
   const mobPositions = new Map<string, { q: number; r: number }>();

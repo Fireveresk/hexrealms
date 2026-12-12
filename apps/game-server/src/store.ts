@@ -485,8 +485,11 @@ export class WorldStore {
       occurredAt: new Date().toISOString(),
     });
     // Дроп предмета (issue 5): сокровища и сундуки дают экипировку.
+    // Issue #15: индекс из hashString(eventId) % 20 — у small-мира событий
+    // всего ~16 (id «evt-N»), остатки 17–19 (зелья) почти не выпадают.
+    // Отдельный префикс «item:» равномерно размазывает остатки.
     if (kind === "treasure" || kind === "chest") {
-      const item = ITEMS[h % ITEMS.length]!;
+      const item = ITEMS[lootIndex(eventId)]!;
       if (!memberOf(state, actorId).inventory.items.includes(item.id)) {
         await this.grantItem(state, actorId, item.id);
       }
@@ -621,7 +624,7 @@ export class WorldStore {
       occurredAt: new Date().toISOString(),
     });
     if (node.kind === "treasure" || node.kind === "chest") {
-      const item = ITEMS[h % ITEMS.length]!;
+      const item = ITEMS[lootIndex(eventId)]!;
       if (!memberOf(state, actorId).inventory.items.includes(item.id)) {
         await this.grantItem(state, actorId, item.id);
       }
@@ -942,6 +945,16 @@ function hashString(s: string): number {
     h = Math.imul(h, 0x01000193);
   }
   return h >>> 0;
+}
+
+/**
+ * Индекс дропа предмета из события (issue #15). Отдельный префикс «item:»
+ * нужен, потому что чистый hashString(eventId) % ITEMS.length при ~16
+ * событиях small-мира (id «evt-1»…«evt-16») не покрывает все остатки —
+ * расходники (концы таблицы) почти не выпадали.
+ */
+export function lootIndex(eventId: string): number {
+  return hashString(`item:${eventId}`) % ITEMS.length;
 }
 
 /**

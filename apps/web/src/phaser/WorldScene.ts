@@ -82,7 +82,7 @@ export class WorldScene extends Phaser.Scene {
   private view: WorldView | null = null;
   private hexLayer: Phaser.GameObjects.Layer | null = null;
   private markerLayer: Phaser.GameObjects.Layer | null = null;
-  private selectedRing: Phaser.GameObjects.Arc | null = null;
+  private selectedRing: Phaser.GameObjects.Arc | Phaser.GameObjects.Polygon | null = null;
   private eventsRef: WorldSceneEvents = {};
   private centeredOnPlayer = false;
   // GH #3: персистентный маркер героя (не пересоздаётся между рендерами —
@@ -302,7 +302,7 @@ export class WorldScene extends Phaser.Scene {
     });
   }
 
-  /** Композитная текстура аватара по экипировке (issue #13); null — не готово. */
+  /** Композитная текстура аватара по экипировке (issue #13); null — нет базы. */
   private ensureHeroAvatarTexture(
     equipment: Parameters<typeof playerAvatarLayers>[1],
   ): string | null {
@@ -310,12 +310,15 @@ export class WorldScene extends Phaser.Scene {
     if (!layers) return null;
     const key = `hero-avatar:${layers.join("|")}`;
     if (this.textures.exists(key)) return key;
+    // Issue #15: не хватает оверлеев — композитим из того, что загрузилось
+    // (раньше весь герой превращался в «синий кружок»). База обязательна.
     const imgs: HTMLImageElement[] = [];
     for (const src of layers) {
       const img = getSpriteByUrl(src);
-      if (!img) return null; // слои ещё грузятся — фолбэк ниже
-      imgs.push(img);
+      if (img) imgs.push(img);
     }
+    const baseLoaded = imgs.some((img) => img.src.endsWith("/hero.png"));
+    if (!baseLoaded) return null;
     const canvas = document.createElement("canvas");
     canvas.width = 16;
     canvas.height = 16;
@@ -346,10 +349,13 @@ export class WorldScene extends Phaser.Scene {
       this.moveHero(x, y, jump);
       return;
     }
-    // Фолбэк: спрайт не загрузился — белый круг с обводкой.
+    // Фолбэк (спрайта героя нет совсем) — тихий серый маркер без яркой
+    // синей обводки (issue #15: синий кружок около героя не нужен).
     if (!this.heroMarker || this.heroMarker instanceof Phaser.GameObjects.Image) {
       this.heroMarker?.destroy();
-      this.heroMarker = this.add.circle(x, y, 7, 0xffffff).setStrokeStyle(2, 0x2f81f7);
+      this.heroMarker = this.add
+        .circle(x, y, 6, 0xffffff, 0.25)
+        .setStrokeStyle(1, 0x94a3b8, 0.7);
       return;
     }
     this.moveHero(x, y, jump);
@@ -427,11 +433,13 @@ export class WorldScene extends Phaser.Scene {
           return;
         }
         if (this.selectedRing) this.selectedRing.destroy();
+        // Issue #15: контур гекса (как у подсветки ходов), а не большой круг —
+        // «прилипший» кружок портил вид карты.
         this.selectedRing = this.add
-          .circle(obj.x, obj.y, HEX_SIZE - 2)
+          .polygon(obj.x, obj.y, hexCorners())
           .setOrigin(0, 0)
           .setStrokeStyle(2, 0xffffff, 0.9)
-          .setFillStyle();
+          .setFillStyle(0xffffff, 0.08);
         this.eventsRef.onHexSelect?.({
           q,
           r,

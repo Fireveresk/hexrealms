@@ -459,6 +459,9 @@ export function createGameStore({ api }: StoreDeps) {
     /** Закрыть терминальный бой и вернуться на карту (issue 19). */
     closeCombat(): void {
       set({ combat: null, screen: "map", lastCombatRewards: null, arena: { status: "idle", opponent: null } });
+      // Issue #15: без перевывода проекции сцена не перерисовывается — на
+      // гексе под курсором оставалось кольцо выбора («курсор прилипает»).
+      void refreshView();
     },
 
     /** Разрешить событие на гексе, где стоит игрок (issue 18). */

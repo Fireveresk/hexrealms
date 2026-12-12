@@ -49,6 +49,13 @@ export interface MemberSnapshot {
   };
 }
 
+/** Состояние кампании (issue #12): прогресс цепочки заданий мира. */
+export interface CampaignSnapshot {
+  quests: { id: string; type: "hunt" | "collect" | "delve"; target: number; progress: number; done: boolean }[];
+  activeIndex: number;
+  completed: boolean;
+}
+
 /** Снапшот состояния мира. pendingEvents не хранятся — выводятся из карты. */
 export interface WorldSnapshot {
   worldId: string;
@@ -97,6 +104,8 @@ export interface WorldSnapshot {
   /** Аренный мир (issue #8): не показывается в «моих мирах», не считается
    *  домашним для playerWorld/ленты PvP. */
   arena?: boolean | undefined;
+  /** Кампания (issue #12): только у миров, созданных с campaign:true. */
+  campaign?: CampaignSnapshot | undefined;
 }
 
 /**

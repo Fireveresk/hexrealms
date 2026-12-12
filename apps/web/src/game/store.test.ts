@@ -94,6 +94,21 @@ class FakeApi implements GameApi {
   }
   async command(cmd: Command) {
     this.commands.push(cmd);
+    if (cmd.type === "CreateWorld") {
+      this.created.push(cmd.seed);
+      this.views.set(WORLD_ID, makeView());
+      return [
+        {
+          type: "WorldCreated",
+          worldId: WORLD_ID,
+          playerId: "00000000-0000-0000-0000-000000000000",
+          seed: cmd.seed,
+          size: cmd.size,
+          worldGenVersion: 1,
+          occurredAt: new Date().toISOString(),
+        },
+      ] as DomainEvent[];
+    }
     if (cmd.type === "MoveTo") {
       const v = this.views.get(cmd.worldId)!;
       this.views.set(cmd.worldId, { ...v, playerPosition: cmd.to });
@@ -406,15 +421,36 @@ describe("combatFx: эффекты боя для анимаций (GH #1)", () =
     expect(store.getSnapshot().screen).toBe("menu");
   });
 
-  it("issue #7: selectMode('single') открывает список миров, кампания — заметку", async () => {
+  it("issue #7: selectMode('single') открывает список миров", async () => {
     await store.init();
     store.showMenu();
-    store.selectMode("campaign");
-    expect(store.getSnapshot().notice).toContain("Кампания");
     store.selectMode("single");
     await new Promise((r) => setTimeout(r, 0));
     expect(store.getSnapshot().screen).toBe("worlds");
     expect(store.getSnapshot().worlds).toEqual([]);
+  });
+
+  it("issue #12: selectMode('campaign') создаёт мир кампании и открывает карту", async () => {
+    await store.init();
+    store.showMenu();
+    store.selectMode("campaign");
+    await new Promise((r) => setTimeout(r, 0));
+    const create = api.commands.find((c) => c.type === "CreateWorld");
+    expect(create?.type === "CreateWorld" && create.campaign).toBe(true);
+    expect(store.getSnapshot().screen).toBe("map");
+    expect(store.getSnapshot().worldId).toBe(WORLD_ID);
+  });
+
+  it("issue #12: кампания резюмит существующий мир вместо создания нового", async () => {
+    api.worldList = [
+      { worldId: WORLD_ID, ownerId: "p-1", seed: "s", size: "small", campaign: true },
+    ];
+    await store.init();
+    store.showMenu();
+    store.selectMode("campaign");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(api.commands.filter((c) => c.type === "CreateWorld")).toHaveLength(0);
+    expect(store.getSnapshot().screen).toBe("map");
   });
 
   it("issue #8: selectMode('network') открывает экран арены", async () => {

@@ -64,6 +64,8 @@ export const CreateWorldCommandSchema = z
     commandId: z.string().uuid().optional(),
     seed: z.string().min(1).max(128),
     size: WorldSizeSchema,
+    /** Режим кампании (issue #12): мир с цепочкой заданий. */
+    campaign: z.boolean().optional(),
   })
   .strict();
 export type CreateWorldCommand = z.infer<typeof CreateWorldCommandSchema>;
@@ -225,6 +227,8 @@ export const WorldCreatedEventSchema = z
     seed: z.string(),
     size: WorldSizeSchema,
     worldGenVersion: z.number().int(),
+    /** Мир создан как кампания (issue #12) — реплей строит цепочку заданий. */
+    campaign: z.boolean().optional(),
     occurredAt: z.string(),
   })
   .strict();
@@ -524,6 +528,53 @@ export const ArenaMatchedEventSchema = z
   .strict();
 export type ArenaMatchedEvent = z.infer<typeof ArenaMatchedEventSchema>;
 
+// ---------------------------------------------------------------------------
+// Кампания (issue #12): события прогресса цепочки заданий
+// ---------------------------------------------------------------------------
+
+/** Прогресс активного задания кампании (issue #12). */
+export const QuestProgressedEventSchema = z
+  .object({
+    type: z.literal("QuestProgressed"),
+    worldId: z.string().uuid(),
+    playerId: z.string().uuid(),
+    questIndex: z.number().int().nonnegative(),
+    questId: z.string(),
+    questType: z.enum(["hunt", "collect", "delve"]),
+    progress: z.number().int().nonnegative(),
+    target: z.number().int().positive(),
+    occurredAt: z.string(),
+  })
+  .strict();
+export type QuestProgressedEvent = z.infer<typeof QuestProgressedEventSchema>;
+
+/** Задание кампании выполнено; награда — актёру, продвинувшему прогресс. */
+export const QuestCompletedEventSchema = z
+  .object({
+    type: z.literal("QuestCompleted"),
+    worldId: z.string().uuid(),
+    playerId: z.string().uuid(),
+    questIndex: z.number().int().nonnegative(),
+    questId: z.string(),
+    questType: z.enum(["hunt", "collect", "delve"]),
+    reward: z.object({ gold: z.number().int(), experience: z.number().int() }),
+    occurredAt: z.string(),
+  })
+  .strict();
+export type QuestCompletedEvent = z.infer<typeof QuestCompletedEventSchema>;
+
+/** Вся цепочка заданий пройдена (issue #12). */
+export const CampaignCompletedEventSchema = z
+  .object({
+    type: z.literal("CampaignCompleted"),
+    worldId: z.string().uuid(),
+    playerId: z.string().uuid(),
+    reward: z.object({ gold: z.number().int(), experience: z.number().int() }),
+    occurredAt: z.string(),
+  })
+  .strict();
+export type CampaignCompletedEvent = z.infer<typeof CampaignCompletedEventSchema>;
+
 export const DomainEventSchema = z.discriminatedUnion("type", [
   WorldCreatedEventSchema,
   HexEnteredEventSchema,
@@ -540,6 +591,9 @@ export const DomainEventSchema = z.discriminatedUnion("type", [
   ItemUnequippedEventSchema,
   ItemUsedEventSchema,
   ArenaMatchedEventSchema,
+  QuestProgressedEventSchema,
+  QuestCompletedEventSchema,
+  CampaignCompletedEventSchema,
 ]);
 export type DomainEvent = z.infer<typeof DomainEventSchema>;
 
@@ -619,6 +673,29 @@ export const WorldViewSchema = z
         earrings: z.string().nullable(),
       }),
     }),
+    /** Кампания (issue #12): трекер цепочки заданий для HUD. Только у
+     *  миров, созданных с campaign:true. */
+    campaign: z
+      .object({
+        completed: z.boolean(),
+        total: z.number().int(),
+        /** Сколько заданий выполнено. */
+        done: z.number().int(),
+        active: z
+          .object({
+            index: z.number().int(),
+            questId: z.string(),
+            type: z.enum(["hunt", "collect", "delve"]),
+            title: z.string(),
+            description: z.string(),
+            progress: z.number().int().nonnegative(),
+            target: z.number().int().positive(),
+          })
+          .strict()
+          .nullable(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type WorldView = z.infer<typeof WorldViewSchema>;

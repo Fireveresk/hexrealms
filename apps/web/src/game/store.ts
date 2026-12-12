@@ -165,6 +165,22 @@ export function createGameStore({ api }: StoreDeps) {
           set({ arena: { status: "idle", opponent: null } });
         }
         break;
+      case "QuestProgressed":
+        // Кампания (issue #12): трекер в HUD обновится со свежей проекцией.
+        await refreshView();
+        break;
+      case "QuestCompleted":
+        set({
+          notice: `Задание выполнено: +${event.reward.gold} золота, +${event.reward.experience} опыта`,
+        });
+        await refreshView();
+        break;
+      case "CampaignCompleted":
+        set({
+          notice: `Кампания пройдена! +${event.reward.gold} золота, +${event.reward.experience} опыта`,
+        });
+        await refreshView();
+        break;
       default:
         await refreshView();
         break;
@@ -263,7 +279,8 @@ export function createGameStore({ api }: StoreDeps) {
       set({ screen: "menu", notice: null });
     },
 
-    /** Выбор режима: одиночный — к списку миров; сетевой — арена PvP. */
+    /** Выбор режима: одиночный — к списку миров; сетевой — арена PvP;
+     *  кампания (issue #12) — резюм существующей или новая цепочка заданий. */
     selectMode(mode: "single" | "network" | "campaign"): void {
       if (mode === "single") {
         void this.openWorlds();
@@ -273,9 +290,35 @@ export function createGameStore({ api }: StoreDeps) {
         set({ screen: "arena", notice: null, error: null });
         return;
       }
-      set({
-        notice: "Кампания появится в Sprint 4 (issue #12): цепочка миров с сюжетом.",
-      });
+      void this.startCampaign();
+    },
+
+    /** Кампания (issue #12): существующий мир кампании резюмится, иначе
+     *  создаётся новый с детерминированной цепочкой заданий. */
+    async startCampaign(): Promise<void> {
+      set({ notice: null, error: null });
+      try {
+        const worlds = await api.listWorlds();
+        const existing = worlds.find((w) => w.campaign === true);
+        if (existing) {
+          await this.selectWorld(existing.worldId);
+          return;
+        }
+        const seed = `campaign-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+        const events = await api.command({
+          type: "CreateWorld",
+          seed,
+          size: "small",
+          campaign: true,
+        });
+        const created = events.find((e) => e.type === "WorldCreated");
+        if (!created || !("worldId" in created)) {
+          throw new Error("сервер не вернул WorldCreated для кампании");
+        }
+        await this.selectWorld(created.worldId);
+      } catch (err) {
+        set({ error: err instanceof Error ? err.message : String(err) });
+      }
     },
 
     /** Встать в очередь арены (issue #8); allowBot — сразу спарринг с ботом. */

@@ -243,6 +243,8 @@ export function createGameServer(options: GameServerOptions = {}) {
             ownerId: snap.playerId,
             seed: snap.seed,
             size: snap.size,
+            // Кампания (issue #12): клиент резюмит кампанию из меню.
+            ...(snap.campaign ? { campaign: true } : {}),
           })),
         ),
       );

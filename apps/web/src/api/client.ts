@@ -94,6 +94,8 @@ export interface WorldSummary {
   ownerId: string;
   seed: string;
   size: "small" | "medium" | "large";
+  /** Мир кампании (issue #12): меню резюмит его по кнопке «Кампания». */
+  campaign?: boolean;
 }
 
 /** Интерфейс для подмены в тестах. */

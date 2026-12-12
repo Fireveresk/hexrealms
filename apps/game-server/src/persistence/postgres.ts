@@ -47,6 +47,8 @@ export const worlds = pgTable("worlds", {
   members: jsonb("members").$type<WorldSnapshot["members"]>(),
   hero: jsonb("hero").$type<WorldSnapshot["hero"]>(),
   inventory: jsonb("inventory").$type<WorldSnapshot["inventory"]>(),
+  /** Кампания (issue #12): прогресс цепочки заданий. */
+  campaign: jsonb("campaign").$type<WorldSnapshot["campaign"]>(),
   eventCount: integer("event_count").notNull().default(0),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
@@ -116,6 +118,7 @@ ALTER TABLE worlds ADD COLUMN IF NOT EXISTS members jsonb;
 UPDATE worlds SET member_ids = jsonb_build_array(player_id::text) WHERE member_ids = '[]'::jsonb;
 ALTER TABLE worlds ADD COLUMN IF NOT EXISTS hero jsonb;
 ALTER TABLE worlds ADD COLUMN IF NOT EXISTS inventory jsonb;
+ALTER TABLE worlds ADD COLUMN IF NOT EXISTS campaign jsonb;
 CREATE TABLE IF NOT EXISTS world_events (
   world_id uuid NOT NULL,
   seq integer NOT NULL,
@@ -240,6 +243,7 @@ export class PostgresPersistence implements Persistence {
           members: s.members,
           hero: owner?.hero ?? s.hero,
           inventory: owner?.inventory ?? s.inventory,
+          campaign: s.campaign,
           eventCount: s.eventCount,
           updatedAt: new Date(),
         },
@@ -289,6 +293,7 @@ export class PostgresPersistence implements Persistence {
       memberIds: row.memberIds,
       hero: row.hero ?? undefined,
       inventory: row.inventory ?? undefined,
+      campaign: row.campaign ?? undefined,
       eventCount: row.eventCount,
     }));
   }

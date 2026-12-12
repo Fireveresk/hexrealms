@@ -23,13 +23,18 @@ test("регистрация через UI → меню → одиночный �
   // Меню режимов.
   await expect(page.getByTestId("menu-screen")).toBeVisible();
 
-  // Сетевой режим → арена PvP (issue #8); кампания — заметка об issue #12.
+  // Сетевой режим → арена PvP (issue #8).
   await page.getByTestId("menu-network").click();
   await expect(page.getByTestId("arena-screen")).toBeVisible();
   await page.getByTestId("arena-back").click();
   await expect(page.getByTestId("menu-screen")).toBeVisible();
+  // Кампания (issue #12): создаётся мир с цепочкой заданий — открывается
+  // карта, в HUD трекер первого задания.
   await page.getByTestId("menu-campaign").click();
-  await expect(page.getByTestId("menu-notice")).toContainText("Кампания");
+  await expect(page.getByTestId("hud")).toBeVisible();
+  await expect(page.getByTestId("quest-tracker")).toContainText("Охота");
+  await page.getByTestId("tab-menu").click();
+  await expect(page.getByTestId("menu-screen")).toBeVisible();
 
   // Одиночный режим → список миров (пуст) → создать малый мир.
   await page.getByTestId("menu-single").click();

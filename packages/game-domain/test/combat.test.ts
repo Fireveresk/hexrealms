@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   POWER_STRIKE,
+  battleDifficulty,
   createCombat,
   currentActor,
   isTerminal,
@@ -238,5 +239,31 @@ describe("combat: структурированные эффекты (GH #1)", ()
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.effects).toEqual([]);
+  });
+});
+
+describe("battleDifficulty (баланс от расстояния)", () => {
+  it("детерминирован: один сид — один состав", () => {
+    for (const d of [0, 3, 6, 8, 12, 20]) {
+      expect(battleDifficulty("seed-a", d)).toEqual(battleDifficulty("seed-a", d));
+    }
+  });
+  it("рядом со спавном — один враг I тира", () => {
+    const near = battleDifficulty("seed-a", 4);
+    expect(near.count).toBe(1);
+    expect(near.tiers).toEqual([1]);
+  });
+  it("далеко — больше врагов и выше тиры", () => {
+    const near = battleDifficulty("seed-a", 3);
+    const far = battleDifficulty("seed-a", 14);
+    expect(far.count).toBeGreaterThanOrEqual(near.count);
+    expect(Math.max(...far.tiers)).toBeGreaterThanOrEqual(Math.max(...near.tiers));
+    expect(Math.max(...far.tiers)).toBeLessThanOrEqual(3);
+    for (const t of far.tiers) expect(t).toBeGreaterThanOrEqual(1);
+  });
+  it("разные сиды дают разные составы", () => {
+    const a = battleDifficulty("seed-a", 10);
+    const b = battleDifficulty("seed-b", 10);
+    expect(a.tiers).not.toEqual(b.tiers);
   });
 });

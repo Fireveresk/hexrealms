@@ -4,3 +4,4 @@ export * from "./worldgen.js";
 export * from "./combat.js";
 export * from "./hero.js";
 export * from "./items.js";
+export * from "./campaign.js";

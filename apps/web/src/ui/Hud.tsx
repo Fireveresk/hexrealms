@@ -41,6 +41,23 @@ export function Hud() {
           [{view.playerPosition.q}, {view.playerPosition.r}]
         </span>
       )}
+      {view?.campaign && (
+        <span
+          className="text-xs text-sky-300"
+          title={
+            view.campaign.completed
+              ? "Цепочка заданий кампании пройдена целиком"
+              : (view.campaign.active?.description ?? "")
+          }
+          data-testid="quest-tracker"
+        >
+          {view.campaign.completed
+            ? `🏆 Кампания пройдена (${view.campaign.done}/${view.campaign.total})`
+            : view.campaign.active
+              ? `${view.campaign.active.title}: ${view.campaign.active.progress}/${view.campaign.active.target}`
+              : null}
+        </span>
+      )}
       <button
         type="button"
         onClick={() => {

@@ -118,6 +118,32 @@ export function enemyStats(tier: 1 | 2 | 3): {
   };
 }
 
+/**
+ * Сложность мирового боя: растёт с расстоянием от спавна (баланс, issue #12 —
+ * иначе стартовый герой без лута проигрывает первому же бою, а первое задание
+ * кампании — охота). Детерминирована сидом: сервер и проекция «колоды»
+ * врагов на карте считают одинаково. Данжи передают расстояние по карте
+ * данжа; мини-босса сервер поднимает тир отдельно.
+ * 0–6: один враг строго I тира (зона обучения — гарантия, без росписи
+ * в +1 тир: враг II тира убивает героя 1 уровня); 7–10: I–II; 11+: II–III.
+ */
+export function battleDifficulty(
+  seed: string,
+  distance: number,
+): { count: number; tiers: (1 | 2 | 3)[] } {
+  const h = hashSeed(seed);
+  const count = distance <= 6 ? 1 : 1 + (h % 2);
+  // Роспись тиров только вдали от спавна.
+  const base = distance <= 6 ? 1 : distance <= 10 ? 1 : 2;
+  const wobble = distance <= 6 ? 0 : 1;
+  const rng = new Rng(h);
+  const tiers = Array.from({ length: count }, () => {
+    const t = Math.max(1, Math.min(3, base + rng.int(0, wobble)));
+    return t as 1 | 2 | 3;
+  });
+  return { count, tiers };
+}
+
 export interface PlayerInput {
   id: string;
   name: string;

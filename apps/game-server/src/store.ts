@@ -7,10 +7,18 @@
  */
 import { randomUUID } from "node:crypto";
 import {
+  CAMPAIGN_FINAL_REWARD,
   WORLD_GEN_VERSION,
+  battleDifficulty,
+  generateCampaign,
   generateWorld,
+  hexDistance,
   hexKey,
   hexesWithin,
+  questDescription,
+  questReward,
+  questTitle,
+  type CampaignQuestType,
   type WorldMap,
 } from "@hexrealms/game-domain";
 import type {
@@ -51,6 +59,35 @@ export interface DungeonRunState {
 
 /** Активный бой (issue 16): состояние персистится (хвост in-memory → PG). */
 export type CombatEntry = CombatSnapshot;
+
+/** Прогресс задания кампании (issue #12). */
+export interface CampaignQuestState {
+  id: string;
+  type: CampaignQuestType;
+  target: number;
+  progress: number;
+  done: boolean;
+}
+
+/** Состояние кампании мира (issue #12): цепочка общая на мир, награды —
+ *  актёру, продвинувшему прогресс. */
+export interface CampaignState {
+  quests: CampaignQuestState[];
+  activeIndex: number;
+  completed: boolean;
+}
+
+function initCampaign(seed: string): CampaignState {
+  return {
+    quests: generateCampaign(seed).quests.map((q) => ({
+      ...q,
+      progress: 0,
+      done: false,
+    })),
+    activeIndex: 0,
+    completed: false,
+  };
+}
 
 /** Персональное состояние участника отряда (issue #10): позиция, ресурсы,
  *  герой и инвентарь — у каждого игрока в мире свои. */
@@ -101,6 +138,8 @@ export interface WorldState {
   resolvedEvents: Set<string>;
   explored: Set<string>;
   dungeonRun: DungeonRunState | null;
+  /** Кампания (issue #12): null — обычный мир. */
+  campaign: CampaignState | null;
   /** Аренный мир (issue #8): служебный, скрыт из «моих миров». */
   arena?: boolean;
 }
@@ -181,6 +220,13 @@ export class WorldStore {
       size: snap.size,
       map,
       members: restoreMembers(snap, map),
+      campaign: snap.campaign
+        ? {
+            quests: snap.campaign.quests.map((q) => ({ ...q })),
+            activeIndex: snap.campaign.activeIndex,
+            completed: snap.campaign.completed,
+          }
+        : null,
       pendingEvents: new Map(
         map.events
           .filter((e) => !snap.resolvedEvents.includes(e.id))
@@ -229,6 +275,7 @@ export class WorldStore {
     playerId: string,
     seed: string,
     size: WorldSize,
+    opts: { campaign?: boolean } = {},
   ): Promise<WorldState> {
     const worldId = randomUUID();
     const map = generateWorld(seed, { size });
@@ -244,6 +291,7 @@ export class WorldStore {
       resolvedEvents: new Set(),
       explored: new Set(),
       dungeonRun: null,
+      campaign: opts.campaign === true ? initCampaign(seed) : null,
     };
     memberOf(state, playerId).position = { ...map.spawn };
     this.logs.set(worldId, []);
@@ -256,6 +304,7 @@ export class WorldStore {
       seed,
       size,
       worldGenVersion: WORLD_GEN_VERSION,
+      ...(opts.campaign === true ? { campaign: true } : {}),
       occurredAt: new Date().toISOString(),
     });
     await this.saveSnapshot(state);
@@ -366,6 +415,15 @@ export class WorldStore {
         : null,
       memberIds: [...state.memberIds],
       ...(state.arena ? { arena: true } : {}),
+      ...(state.campaign
+        ? {
+            campaign: {
+              quests: state.campaign.quests.map((q) => ({ ...q })),
+              activeIndex: state.campaign.activeIndex,
+              completed: state.campaign.completed,
+            },
+          }
+        : {}),
       eventCount: this.logs.get(state.worldId)?.length ?? 0,
     };
   }
@@ -432,8 +490,75 @@ export class WorldStore {
       if (!memberOf(state, actorId).inventory.items.includes(item.id)) {
         await this.grantItem(state, actorId, item.id);
       }
+      // Кампания (issue #12): сокровища/сундуки мира считаются в «сбор».
+      for (const e of this.progressCampaign(state, actorId, "collect")) {
+        await this.emit(state.worldId, e);
+      }
     }
     await this.saveSnapshot(state);
+  }
+
+  /**
+   * Прогресс кампании (issue #12): активирует задание активного типа, начисляет
+   * награды актёру. События НЕ эмитит — вызывающая сторона решает, куда они
+   * идут (в журнал мира через emit либо напрямую в ответ команды, как боевая
+   * награда). Снапшот сохраняет вызывающая сторона.
+   */
+  progressCampaign(
+    state: WorldState,
+    actorId: string,
+    type: CampaignQuestType,
+  ): DomainEvent[] {
+    const campaign = state.campaign;
+    if (!campaign || campaign.completed) return [];
+    const quest = campaign.quests[campaign.activeIndex];
+    if (!quest || quest.done || quest.type !== type) return [];
+    quest.progress++;
+    const ts = new Date().toISOString();
+    const events: DomainEvent[] = [
+      {
+        type: "QuestProgressed",
+        worldId: state.worldId,
+        playerId: actorId,
+        questIndex: campaign.activeIndex,
+        questId: quest.id,
+        questType: quest.type,
+        progress: quest.progress,
+        target: quest.target,
+        occurredAt: ts,
+      },
+    ];
+    if (quest.progress < quest.target) return events;
+    quest.done = true;
+    const index = campaign.activeIndex;
+    const reward = questReward(index);
+    const m = memberOf(state, actorId);
+    m.gold += reward.gold;
+    m.experience += reward.experience;
+    events.push({
+      type: "QuestCompleted",
+      worldId: state.worldId,
+      playerId: actorId,
+      questIndex: index,
+      questId: quest.id,
+      questType: quest.type,
+      reward,
+      occurredAt: ts,
+    });
+    campaign.activeIndex++;
+    if (campaign.activeIndex >= campaign.quests.length) {
+      campaign.completed = true;
+      m.gold += CAMPAIGN_FINAL_REWARD.gold;
+      m.experience += CAMPAIGN_FINAL_REWARD.experience;
+      events.push({
+        type: "CampaignCompleted",
+        worldId: state.worldId,
+        playerId: actorId,
+        reward: CAMPAIGN_FINAL_REWARD,
+        occurredAt: ts,
+      });
+    }
+    return events;
   }
 
   /** Добавить участника отряда (issue 24); эмитит PartyMemberAdded.
@@ -615,7 +740,7 @@ export class WorldStore {
     return runId;
   }
 
-  async exitDungeon(state: WorldState): Promise<void> {
+  async exitDungeon(state: WorldState, actorId?: string): Promise<void> {
     const runId = state.dungeonRun?.runId;
     if (!runId) return;
     state.dungeonRun = null;
@@ -626,6 +751,10 @@ export class WorldStore {
       dungeonRunId: runId,
       occurredAt: new Date().toISOString(),
     });
+    // Кампания (issue #12): успешный выход из данжа — прогресс «глубин».
+    for (const e of this.progressCampaign(state, actorId ?? state.playerId, "delve")) {
+      await this.emit(state.worldId, e);
+    }
     await this.saveSnapshot(state);
   }
 
@@ -651,6 +780,7 @@ export class WorldStore {
       resolvedEvents: new Set(),
       explored: new Set(),
       dungeonRun: null,
+      campaign: created.campaign === true ? initCampaign(created.seed) : null,
     };
     memberOf(state, state.playerId).position = { ...map.spawn };
     for (const event of log) {
@@ -768,6 +898,38 @@ function applyEvent(state: WorldState, event: DomainEvent): void {
       m.inventory.items = m.inventory.items.filter((i) => i !== event.itemId);
       break;
     }
+    // Кампания (issue #12): реплей прогресса цепочки заданий.
+    case "QuestProgressed": {
+      const c = state.campaign;
+      const q = c?.quests[event.questIndex];
+      if (c && q && !q.done) {
+        q.progress = Math.max(q.progress, event.progress);
+      }
+      break;
+    }
+    case "QuestCompleted": {
+      const c = state.campaign;
+      const q = c?.quests[event.questIndex];
+      if (c && q && !q.done) {
+        q.done = true;
+        q.progress = q.target;
+        c.activeIndex = Math.max(c.activeIndex, event.questIndex + 1);
+        const m = memberOf(state, event.playerId);
+        m.gold += event.reward.gold;
+        m.experience += event.reward.experience;
+      }
+      break;
+    }
+    case "CampaignCompleted": {
+      const c = state.campaign;
+      if (c && !c.completed) {
+        c.completed = true;
+        const m = memberOf(state, event.playerId);
+        m.gold += event.reward.gold;
+        m.experience += event.reward.experience;
+      }
+      break;
+    }
     default:
       break;
   }
@@ -835,7 +997,10 @@ export function buildWorldView(state: WorldState, forPlayerId?: string): WorldVi
         const seedStr = run
           ? `dungeon-battle:${run.runId}:${eventId}`
           : `battle:${state.seed}:${eventId}`;
-        view.event.enemies = 1 + (hashString(seedStr) % 2);
+        // Число врагов — от расстояния до спавна, детерминизм как в
+        // commands.startBattle (battleDifficulty).
+        const map = run ? run.map : state.map;
+        view.event.enemies = battleDifficulty(seedStr, hexDistance(map.spawn, tile)).count;
       }
     }
     hexes.push(view);
@@ -859,6 +1024,29 @@ export function buildWorldView(state: WorldState, forPlayerId?: string): WorldVi
               const pos = memberOf(state, id).position;
               return { playerId: id, q: pos.q, r: pos.r };
             }),
+        }
+      : {}),
+    // Кампания (issue #12): трекер заданий для HUD.
+    ...(state.campaign
+      ? {
+          campaign: {
+            completed: state.campaign.completed,
+            total: state.campaign.quests.length,
+            done: state.campaign.quests.filter((q) => q.done).length,
+            active: (() => {
+              const q = state.campaign.quests[state.campaign.activeIndex];
+              if (!q || q.done) return null;
+              return {
+                index: state.campaign.activeIndex,
+                questId: q.id,
+                type: q.type,
+                title: questTitle(q.type),
+                description: questDescription(q.type, q.target),
+                progress: q.progress,
+                target: q.target,
+              };
+            })(),
+          },
         }
       : {}),
     hero: {

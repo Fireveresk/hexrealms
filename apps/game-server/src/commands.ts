@@ -12,6 +12,7 @@ import {
   type ThemePack,
 } from "@hexrealms/game-content";
 import {
+  battleDifficulty,
   createCombat,
   currentActor,
   hashSeed,
@@ -123,7 +124,9 @@ export class CommandHandler {
   private async executeOnce(command: Command, playerId: string): Promise<CommandResult> {
     switch (command.type) {
       case "CreateWorld": {
-        const state = await this.store.createWorld(playerId, command.seed, command.size);
+        const state = await this.store.createWorld(playerId, command.seed, command.size, {
+          ...(command.campaign === true ? { campaign: true } : {}),
+        });
         return {
           ok: true,
           events: this.store.getEvents(state.worldId).slice() as DomainEvent[],
@@ -241,7 +244,7 @@ export class CommandHandler {
           return reject("out_of_range", "портал возврата — только со стартового гекса данжа");
         }
         const before = this.store.getEvents(state.worldId).length;
-        await this.store.exitDungeon(state);
+        await this.store.exitDungeon(state, playerId);
         return {
           ok: true,
           events: this.store.getEvents(state.worldId).slice(before) as DomainEvent[],
@@ -640,14 +643,18 @@ export class CommandHandler {
       ? `dungeon-battle:${state.dungeonRun!.runId}:${eventId}`
       : `battle:${state.seed}:${eventId}`;
     const h = hashSeed(seed);
-    const count = 1 + (h % 2);
     const names = this.theme().enemyNames;
-    const rng = new Rng(h);
-    const enemies = Array.from({ length: count }, (_, i) => ({
+    // Сложность — от расстояния до спавна (battleDifficulty, баланс issue #12):
+    // рядом со спавном один слабый враг, дальше — больше и сильнее.
+    const map = dungeon ? state.dungeonRun!.map : state.map;
+    const eventHex = map.events.find((e) => e.id === eventId);
+    const distance = eventHex ? hexDistance(map.spawn, eventHex) : 0;
+    const diff = battleDifficulty(seed, distance);
+    const enemies = Array.from({ length: diff.count }, (_, i) => ({
       // Беззнаковый сдвиг: h >> n может уйти в минус и дать индекс -1.
       name: `${names[(h >>> (i * 4)) % names.length]!} ${i + 1}`,
       // Мини-босс данжа: тир выше на 1 (кламп в 3).
-      tier: (boss ? Math.min(3, 2 + rng.int(0, 1)) : 1 + rng.int(0, 2)) as 1 | 2 | 3,
+      tier: (boss ? Math.min(3, diff.tiers[i]! + 1) : diff.tiers[i]!) as 1 | 2 | 3,
     }));
 
     const combat = createCombat(seed, {
@@ -797,6 +804,9 @@ export class CommandHandler {
     // --- Исход: награды и разрешение события ---
     let rewards: { gold: number; experience: number } | undefined;
     let perkOffered: DomainEvent | undefined;
+    // Кампания (issue #12): события прогресса «охоты» идут в ответ, как
+    // боевые — не через журнал (снапшот уже всё зафиксировал).
+    const questEvents: DomainEvent[] = [];
     if (result.outcome === "victory") {
       const h = hashSeed(`rewards:${entry.combatId}`);
       // Награды данжа выше мировых (issue 6).
@@ -836,6 +846,8 @@ export class CommandHandler {
           state.resolvedEvents.add(entry.eventId);
         }
       }
+      // Кампания (issue #12): победа в любом PvE-бою — прогресс «охоты».
+      questEvents.push(...this.store.progressCampaign(state, playerId, "hunt"));
       await this.store.persistSnapshot(state);
     }
 
@@ -856,6 +868,7 @@ export class CommandHandler {
       },
     ];
     if (perkOffered) events.push(perkOffered);
+    events.push(...questEvents);
     return { ok: true, events, deduplicated: false };
   }
 }

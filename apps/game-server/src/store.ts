@@ -834,7 +834,7 @@ export function buildWorldView(state: WorldState, forPlayerId?: string): WorldVi
       if (kind === "battle") {
         const seedStr = run
           ? `dungeon-battle:${run.runId}:${eventId}`
-          : `battle:${state.worldId}:${eventId}`;
+          : `battle:${state.seed}:${eventId}`;
         view.event.enemies = 1 + (hashString(seedStr) % 2);
       }
     }

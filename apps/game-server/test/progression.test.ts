@@ -18,12 +18,12 @@ interface Ctx {
 }
 
 /** Мир с боем у ног; опыт подведён к порогу левел-апа. */
-async function setupBattle(): Promise<Ctx> {
+async function setupBattle(seed = "progression"): Promise<Ctx> {
   const persistence = new MemoryPersistence();
   const store = new WorldStore(persistence);
   const handler = new CommandHandler(store);
   // medium: больше событий — нужен второй неразрешённый бой для теста перков.
-  const state = await store.createWorld("hero", "progression", "medium");
+  const state = await store.createWorld("hero", seed, "medium");
   memberOf(state, "hero").experience = 95; // победа даёт ≥8 XP — пересечём порог 100.
   const battle = state.map.events.find((e) => e.kind === "battle")!;
   memberOf(state, "hero").position = { q: battle.q, r: battle.r };
@@ -79,12 +79,13 @@ async function finishBattle(ctx: Ctx, combatId: string): Promise<{ state: string
 }
 
 /**
- * Свежий мир + бой до победы. Состав врагов зависит от случайного worldId;
- * пробуем, пока не найдётся выигрываемый (обычно с первой попытки).
+ * Свежий мир + бой до победы. Состав врагов детерминирован сидом мира
+ * (issue #11: сид боя от state.seed, не от случайного worldId) — перебираем
+ * СИДЫ МИРА, пока не найдётся выигрываемый (обычно с первой попытки).
  */
 async function fightToVictory(): Promise<{ ctx: Ctx; terminal: { state: string; events: DomainEvent[] } }> {
   for (let attempt = 0; attempt < 40; attempt++) {
-    const ctx = await setupBattle();
+    const ctx = await setupBattle(`progression-${attempt}`);
     const combatId = await startBattleAt(ctx, ctx.state);
     const terminal = await finishBattle(ctx, combatId);
     if (terminal.state === "victory") return { ctx, terminal };

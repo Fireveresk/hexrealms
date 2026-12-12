@@ -633,9 +633,12 @@ export class CommandHandler {
     const combatId = randomUUID();
     const dungeon = opts.dungeon === true && state.dungeonRun !== null;
     const boss = dungeon && this.dungeonBossId(state) === eventId;
+    // Сид мирового боя — от seed мира, не от random worldId: иначе состав
+    // врагов плавает между прогонами (issue #11: недетерминированный
+    // визуальный тест боя). Синхронно с store.buildWorldView (счётчик врагов).
     const seed = dungeon
       ? `dungeon-battle:${state.dungeonRun!.runId}:${eventId}`
-      : `battle:${state.worldId}:${eventId}`;
+      : `battle:${state.seed}:${eventId}`;
     const h = hashSeed(seed);
     const count = 1 + (h % 2);
     const names = this.theme().enemyNames;

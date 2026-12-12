@@ -84,6 +84,33 @@ jobs:
         env:
           SMOKE_DATABASE_URL: postgres://hexrealms:hexrealms@localhost:5432/hexrealms
 
+  # Нагрузочный прогон live-режима (issue #11): 8 одновременных сессий
+  # (4 PvP-пары + 4 кооп-мирa) против собранного сервера; метрика — задержка
+  # доставки доменного события до WS-ленты ДРУГОГО игрока (t ленты − t команды).
+  # AC: p95 < 500 мс на референс-раннере; джоба падает при превышении.
+  load-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build server (и его workspace-зависимости)
+        run: pnpm --filter @hexrealms/game-server... build
+
+      - name: "Load test (8 сессий, p95 < 500 мс)"
+        run: pnpm --filter @hexrealms/game-server load:test
+
   # Сборка Docker-образа сервера + пуш в GHCR: ловим поломки Dockerfile
   # на каждом пуше (локально Docker может отсутствовать), а зелёный main
   # всегда даёт свежий образ для деплоя.

@@ -10,7 +10,12 @@ function makeView(overrides: Partial<WorldView> = {}): WorldView {
     worldId: "11111111-2222-4333-8444-555555555555",
     playerId: "00000000-0000-0000-0000-000000000000",
     memberIds: ["00000000-0000-0000-0000-000000000000"],
-    hero: { perks: [], pendingPerkChoice: false },
+    hero: {
+      perks: [],
+      pendingPerkChoice: false,
+      attributes: { str: 0, agi: 0, con: 0, will: 0 },
+      attributePoints: 0,
+    },
     inventory: { items: [], equipment: { weapon: null, shield: null, helmet: null, armor: null, hands: null, legs: null, belt: null, amulet: null, earrings: null } },
     size: "small",
     playerPosition: { q: 0, r: 0 },

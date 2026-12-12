@@ -15,7 +15,7 @@ import { WorldStore, buildWorldView, memberOf } from "./store.js";
 import { AuthError, signJwt, verifyJwt, type VerifyOptions } from "./auth/jwt.js";
 import { createJwksClient, type FetchLike } from "./auth/jwks.js";
 import { hashPassword, verifyPassword } from "./auth/password.js";
-import { MemoryPlayerDirectory, type PlayerDirectory } from "./auth/players.js";
+import { MemoryPlayerDirectory, DEFAULT_PLAYER_NAME, type PlayerDirectory } from "./auth/players.js";
 import {
   MemoryPersistence,
   PostgresPlayerDirectory,
@@ -138,9 +138,15 @@ export function createGameServer(options: GameServerOptions = {}) {
         return;
       }
       try {
-        const account = await players.create(body.email, hashPassword(body.password));
+        const account = await players.create(body.email, hashPassword(body.password), body.name);
         res.statusCode = 201;
-        res.end(JSON.stringify({ playerId: account.id, token: issueToken(account.id, account.email, secret) }));
+        res.end(
+          JSON.stringify({
+            playerId: account.id,
+            name: account.name ?? DEFAULT_PLAYER_NAME,
+            token: issueToken(account.id, account.email, secret),
+          }),
+        );
       } catch {
         res.statusCode = 409;
         res.end(JSON.stringify({ code: "email_taken", message: "email уже зарегистрирован" }));
@@ -157,7 +163,13 @@ export function createGameServer(options: GameServerOptions = {}) {
         res.end(JSON.stringify({ code: "unauthorized", message: "неверный email или пароль" }));
         return;
       }
-      res.end(JSON.stringify({ playerId: account.id, token: issueToken(account.id, account.email, secret) }));
+      res.end(
+        JSON.stringify({
+          playerId: account.id,
+          name: account.name ?? DEFAULT_PLAYER_NAME,
+          token: issueToken(account.id, account.email, secret),
+        }),
+      );
       return;
     }
 
@@ -169,7 +181,8 @@ export function createGameServer(options: GameServerOptions = {}) {
       }
       try {
         const ctx = await authenticate(req);
-        res.end(JSON.stringify({ playerId: ctx.playerId }));
+        const account = await players.findById(ctx.playerId);
+        res.end(JSON.stringify({ playerId: ctx.playerId, name: account?.name ?? DEFAULT_PLAYER_NAME }));
       } catch (e) {
         res.statusCode = 401;
         res.end(JSON.stringify({ code: "unauthorized", message: e instanceof AuthError ? e.code : "invalid" }));
@@ -285,12 +298,14 @@ export function createGameServer(options: GameServerOptions = {}) {
       const rows = await players.standings(50);
       const entries = await Promise.all(
         rows.map(async (s) => {
-          // Имя для таблицы — как в арене: базовое имя + звёзды за перки.
-          let name = theme.playerName;
+          // Имя игрока (issue #19) + звёзды за перки; без имени — дефолт темы.
+          const account = await players.findById(s.playerId);
+          const base = account?.name ?? theme.playerName;
+          let name = base;
           const home = await store.playerWorld(s.playerId);
           if (home) {
             const stars = memberOf(home, s.playerId).hero.perks.length;
-            if (stars > 0) name = `${theme.playerName} ★${stars}`;
+            if (stars > 0) name = `${base} ★${stars}`;
           }
           return { playerId: s.playerId, name, rating: s.rating, pvpWins: s.pvpWins, pvpLosses: s.pvpLosses };
         }),
@@ -392,14 +407,18 @@ function readBody(req: IncomingMessage): Promise<string> {
 const TOKEN_TTL_SECONDS = 30 * 24 * 3600;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function parseAuthBody(raw: string): { email: string; password: string } | null {
+function parseAuthBody(raw: string): { email: string; password: string; name?: string } | null {
   try {
-    const body = JSON.parse(raw) as { email?: unknown; password?: unknown };
+    const body = JSON.parse(raw) as { email?: unknown; password?: unknown; name?: unknown };
     if (typeof body.email !== "string" || typeof body.password !== "string") return null;
     if (!EMAIL_RE.test(body.email) || body.password.length < 8 || body.password.length > 72) {
       return null;
     }
-    return { email: body.email, password: body.password };
+    return {
+      email: body.email,
+      password: body.password,
+      ...(typeof body.name === "string" ? { name: body.name } : {}),
+    };
   } catch {
     return null;
   }

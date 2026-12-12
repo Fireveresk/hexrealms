@@ -36,7 +36,7 @@ const STAT_LABELS: Array<[keyof ReturnType<typeof playerStats>, string]> = [
 ];
 
 export function HeroScreen() {
-  const { view } = useGameStore();
+  const { view, playerName } = useGameStore();
   if (!view) {
     return (
       <div className="flex-1 flex items-center justify-center text-slate-400 text-sm" data-testid="hero-screen">
@@ -106,7 +106,7 @@ export function HeroScreen() {
           })()}
           <div>
             <p className="text-base font-semibold">
-              {theme.playerName} · ур. {level}
+              {playerName ?? theme.playerName} · ур. {level}
             </p>
         <p className="text-xs text-slate-400">
           ◈ {view.gold} · XP {view.experience} (до ур. {level + 1}: {level * 100 + 100 - view.experience})

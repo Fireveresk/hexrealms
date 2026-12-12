@@ -10,11 +10,14 @@ export function AuthScreen() {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
   const busy = false;
 
   const submit = () => {
     if (!email || !password) return;
-    void (mode === "login" ? gameStore.login(email, password) : gameStore.register(email, password));
+    void (mode === "login"
+      ? gameStore.login(email, password)
+      : gameStore.register(email, password, name || undefined));
   };
 
   return (
@@ -32,6 +35,18 @@ export function AuthScreen() {
           className="rounded bg-slate-900 border border-slate-700 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600"
           data-testid="auth-email"
         />
+        {mode === "register" && (
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="имя героя (необязательно)"
+            autoComplete="nickname"
+            maxLength={16}
+            className="rounded bg-slate-900 border border-slate-700 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600"
+            data-testid="auth-name"
+          />
+        )}
         <input
           type="password"
           value={password}

@@ -28,7 +28,7 @@ import type {
   WorldSnapshot,
 } from "./types.js";
 import type { PlayerAccount, PlayerDirectory, PvpStanding } from "../auth/players.js";
-import { normalizeEmail } from "../auth/players.js";
+import { normalizeEmail, sanitizePlayerName } from "../auth/players.js";
 
 export const worlds = pgTable("worlds", {
   id: uuid("id").primaryKey(),
@@ -85,7 +85,22 @@ export const players = pgTable("players", {
   rating: integer("rating").notNull().default(ELO_START),
   pvpWins: integer("pvp_wins").notNull().default(0),
   pvpLosses: integer("pvp_losses").notNull().default(0),
+  // Отображаемое имя (issue #19); NULL — старые аккаунты, читаем как «Герой».
+  name: text("name"),
 });
+
+/** Строка players → аккаунт; NULL-имя читаем как безымянный (дефолт на чтении). */
+function toAccount(row: typeof players.$inferSelect | undefined): PlayerAccount | undefined {
+  if (!row) return undefined;
+  return {
+    id: row.id,
+    email: row.email,
+    passwordHash: row.passwordHash,
+    createdAt: row.createdAt.toISOString(),
+    // exactOptionalPropertyTypes: явный undefined в опциональное поле нельзя.
+    ...(row.name !== null ? { name: row.name } : {}),
+  };
+}
 
 /** Активные бои (хвост issue 11): состояние целиком в jsonb, upsert на каждый ход. */
 export const combats = pgTable("combats", {
@@ -146,6 +161,8 @@ CREATE TABLE IF NOT EXISTS players (
 ALTER TABLE players ADD COLUMN IF NOT EXISTS rating integer NOT NULL DEFAULT 1000;
 ALTER TABLE players ADD COLUMN IF NOT EXISTS pvp_wins integer NOT NULL DEFAULT 0;
 ALTER TABLE players ADD COLUMN IF NOT EXISTS pvp_losses integer NOT NULL DEFAULT 0;
+-- Имена игроков (issue #19): NULL у старых аккаунтов = «Герой».
+ALTER TABLE players ADD COLUMN IF NOT EXISTS name text;
 ALTER TABLE worlds ADD COLUMN IF NOT EXISTS dungeon_run jsonb;
 CREATE TABLE IF NOT EXISTS combats (
   id uuid PRIMARY KEY,
@@ -389,12 +406,13 @@ export class PostgresPlayerDirectory implements PlayerDirectory {
     await this.pool.end();
   }
 
-  async create(email: string, passwordHash: string): Promise<PlayerAccount> {
+  async create(email: string, passwordHash: string, name?: string): Promise<PlayerAccount> {
     const account: PlayerAccount = {
       id: randomUUID(),
       email: normalizeEmail(email),
       passwordHash,
       createdAt: new Date().toISOString(),
+      name: sanitizePlayerName(name),
     };
     try {
       await this.db.insert(players).values({
@@ -402,6 +420,7 @@ export class PostgresPlayerDirectory implements PlayerDirectory {
         email: account.email,
         passwordHash: account.passwordHash,
         createdAt: new Date(account.createdAt),
+        name: account.name,
       });
     } catch (e) {
       // 23505 unique_violation — email уже занят.
@@ -419,14 +438,12 @@ export class PostgresPlayerDirectory implements PlayerDirectory {
       .from(players)
       .where(eq(players.email, normalizeEmail(email)))
       .limit(1);
-    const row = rows[0];
-    if (!row) return undefined;
-    return {
-      id: row.id,
-      email: row.email,
-      passwordHash: row.passwordHash,
-      createdAt: row.createdAt.toISOString(),
-    };
+    return toAccount(rows[0]);
+  }
+
+  async findById(id: string): Promise<PlayerAccount | undefined> {
+    const rows = await this.db.select().from(players).where(eq(players.id, id)).limit(1);
+    return toAccount(rows[0]);
   }
 
   /** Исход PvP-поединка (issue #17): Elo-обновление обоих игроков. */

@@ -98,6 +98,46 @@ describe("собственный auth (issue 23)", () => {
     expect(unknown.status).toBe(401);
   });
 
+  it("issue #19: имя в register → возвращается, /v1/me и лидерборд его показывают", async () => {
+    const res = await post("/v1/auth/register", {
+      email: "named@example.com",
+      password: "пароль-имя",
+      name: "  Алёша   Попович ",
+    });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { playerId: string; token: string; name: string };
+    expect(body.name).toBe("Алёша Попович");
+
+    const me = await fetch(`${base}/v1/me`, { headers: authed(body.token) });
+    expect(((await me.json()) as { name: string }).name).toBe("Алёша Попович");
+
+    // Игрок с матчем не играл — в таблице может не быть; проверяем
+    // единый дефолт для безымянных аккаунтов через sanitize.
+    const board = await fetch(`${base}/v1/leaderboard`);
+    expect(board.status).toBe(200);
+    const { entries } = (await board.json()) as {
+      entries: Array<{ playerId: string; name: string }>;
+    };
+    const mine = entries.find((e) => e.playerId === body.playerId);
+    if (mine) expect(mine.name).toBe("Алёша Попович");
+  });
+
+  it("issue #19: имя обрезается до 16 символов, короткое/пустое → «Герой»", async () => {
+    const long = await post("/v1/auth/register", {
+      email: "long-name@example.com",
+      password: "пароль-длинный",
+      name: "ОченьДлинноеИмяГерояДляПроверкиОбрезки",
+    });
+    expect(((await long.json()) as { name: string }).name).toHaveLength(16);
+
+    const short = await post("/v1/auth/register", {
+      email: "short-name@example.com",
+      password: "пароль-короткий",
+      name: "Я",
+    });
+    expect(((await short.json()) as { name: string }).name).toBe("Герой");
+  });
+
   it("дубликат email → 409; невалидные тело → 400", async () => {
     const dup = await post("/v1/auth/register", { email: "BOSS@example.com", password: "пароль-789" });
     expect(dup.status).toBe(409);

@@ -70,12 +70,12 @@ class FakeApi implements GameApi {
   created: string[] = [];
   combatView: CombatView | null = null;
   loggedIn: Array<{ email: string; password: string }> = [];
-  registered: Array<{ email: string; password: string }> = [];
+  registered: Array<{ email: string; password: string; name?: string }> = [];
   worldList: import("../api/client.js").WorldSummary[] = [];
 
-  async register(email: string, password: string) {
-    this.registered.push({ email, password });
-    return { playerId: "p-1", token: `token-${email}` };
+  async register(email: string, password: string, name?: string) {
+    this.registered.push({ email, password, name });
+    return { playerId: "p-1", token: `token-${email}`, name: name ?? "Герой" };
   }
 
   async login(email: string, password: string) {
@@ -422,6 +422,13 @@ describe("combatFx: эффекты боя для анимаций (GH #1)", () =
     expect(api.registered).toHaveLength(1);
     expect(localStorage.getItem("hexrealms.token")).toBe("token-new@hexrealms.local");
     expect(store.getSnapshot().screen).toBe("menu");
+  });
+
+  it("issue #19: register с именем шлёт его серверу и кладёт в стор", async () => {
+    await store.register("named@hexrealms.local", "пароль", "Алёша");
+    expect(api.registered.at(-1)).toMatchObject({ name: "Алёша" });
+    expect(store.getSnapshot().playerName).toBe("Алёша");
+    expect(localStorage.getItem("hexrealms.playerName")).toBe("Алёша");
   });
 
   it("issue #7: selectMode('single') открывает список миров", async () => {

@@ -18,6 +18,7 @@ const BASE: string =
 
 const TOKEN_KEY = "hexrealms.token";
 const WORLD_KEY = "hexrealms.worldId";
+const PLAYER_NAME_KEY = "hexrealms.playerName";
 
 function storage(): Storage | null {
   return typeof localStorage === "undefined" ? null : localStorage;
@@ -43,6 +44,18 @@ export function saveWorldId(worldId: string | null): void {
   if (!s) return;
   if (worldId) s.setItem(WORLD_KEY, worldId);
   else s.removeItem(WORLD_KEY);
+}
+
+/** Отображаемое имя игрока (issue #19): живёт рядом с токеном. */
+export function getSavedPlayerName(): string | null {
+  return storage()?.getItem(PLAYER_NAME_KEY) ?? null;
+}
+
+export function savePlayerName(name: string | null): void {
+  const s = storage();
+  if (!s) return;
+  if (name) s.setItem(PLAYER_NAME_KEY, name);
+  else s.removeItem(PLAYER_NAME_KEY);
 }
 
 export class ApiError extends Error {
@@ -82,10 +95,11 @@ async function readError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, code, message);
 }
 
-/** Публичные поля аккаунта (own-auth, issue 23). */
+/** Публичные поля аккаунта (own-auth, issue 23); имя — issue #19. */
 export interface AuthResult {
   playerId: string;
   token: string;
+  name?: string;
 }
 
 /** Краткая сводка мира из GET /v1/worlds/mine. */
@@ -109,7 +123,7 @@ export interface LeaderboardEntry {
 
 /** Интерфейс для подмены в тестах. */
 export interface GameApi {
-  register(email: string, password: string): Promise<AuthResult>;
+  register(email: string, password: string, name?: string): Promise<AuthResult>;
   login(email: string, password: string): Promise<AuthResult>;
   listWorlds(): Promise<WorldSummary[]>;
   createWorld(seed: string, size: "small" | "medium" | "large"): Promise<{ worldId: string }>;
@@ -122,8 +136,8 @@ export interface GameApi {
 }
 
 export const api: GameApi = {
-  async register(email, password) {
-    const res = await post("/v1/auth/register", { email, password });
+  async register(email, password, name) {
+    const res = await post("/v1/auth/register", { email, password, ...(name ? { name } : {}) });
     if (!res.ok) throw await readError(res);
     return (await res.json()) as AuthResult;
   },

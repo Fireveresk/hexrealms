@@ -6,7 +6,7 @@
 import { useSyncExternalStore } from "react";
 import type { CombatView, DomainEvent, WorldView } from "@hexrealms/game-contracts";
 import type { CombatEffect } from "@hexrealms/game-domain";
-import { api as defaultApi, getSavedWorldId, getToken, saveWorldId, setToken, type GameApi, type LeaderboardEntry, type WorldSummary } from "../api/client.js";
+import { api as defaultApi, getSavedPlayerName, getSavedWorldId, getToken, savePlayerName, saveWorldId, setToken, type GameApi, type LeaderboardEntry, type WorldSummary } from "../api/client.js";
 
 export type Screen = "map" | "battle" | "hero" | "auth" | "menu" | "worlds" | "arena" | "leaderboard";
 
@@ -45,6 +45,8 @@ export interface GameState {
     winnerRating: number;
     loserRating: number;
   } | null;
+  /** Отображаемое имя игрока (issue #19); null — до входа/регистрации. */
+  playerName: string | null;
 }
 
 const initialState: GameState = {
@@ -64,6 +66,7 @@ const initialState: GameState = {
   arena: { status: "idle", opponent: null },
   leaderboard: null,
   lastPvpResult: null,
+  playerName: null,
 };
 
 export interface StoreDeps {
@@ -224,6 +227,8 @@ export function createGameStore({ api }: StoreDeps) {
       initInFlight = this.doInit().finally(() => {
         initInFlight = null;
       });
+      // Issue #19: имя восстанавливаем рядом с токеном, без лишнего запроса.
+      if (!state.playerName) set({ playerName: getSavedPlayerName() });
       return initInFlight;
     },
 
@@ -266,18 +271,22 @@ export function createGameStore({ api }: StoreDeps) {
       try {
         const result = await api.login(email, password);
         setToken(result.token);
-        set({ status: "ready", screen: "menu", error: null, notice: null });
+        const playerName = result.name ?? null;
+        savePlayerName(playerName);
+        set({ status: "ready", screen: "menu", error: null, notice: null, playerName });
       } catch (err) {
         set({ error: err instanceof Error ? err.message : String(err) });
       }
     },
 
-    /** Регистрация (issue #7): серверный own-auth. */
-    async register(email: string, password: string): Promise<void> {
+    /** Регистрация (issue #7): серверный own-auth; имя — issue #19. */
+    async register(email: string, password: string, name?: string): Promise<void> {
       try {
-        const result = await api.register(email, password);
+        const result = await api.register(email, password, name);
         setToken(result.token);
-        set({ status: "ready", screen: "menu", error: null, notice: null });
+        const playerName = result.name ?? null;
+        savePlayerName(playerName);
+        set({ status: "ready", screen: "menu", error: null, notice: null, playerName });
       } catch (err) {
         set({ error: err instanceof Error ? err.message : String(err) });
       }
@@ -286,6 +295,7 @@ export function createGameStore({ api }: StoreDeps) {
     /** Выйти из аккаунта: сброс токена, сохранённого мира и подключения. */
     logout(): void {
       setToken(null);
+      savePlayerName(null);
       saveWorldId(null);
       if (ws) {
         ws.close();
@@ -303,6 +313,7 @@ export function createGameStore({ api }: StoreDeps) {
         error: null,
         notice: null,
         arena: { status: "idle", opponent: null },
+        playerName: null,
       });
     },
 

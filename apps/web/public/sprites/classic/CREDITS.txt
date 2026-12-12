@@ -25,6 +25,8 @@ Attribution is not required by the license; this file is kept
 for provenance.
 
 Generated equipment overlays (hero-weapon-stone.png,
-hero-weapon-sword.png, hero-armor.png):
-  Original pixel art created for HEXREALMS, layered pixel-in-pixel
-  over hero.png. Also dedicated to the public domain (CC0 1.0).
+hero-weapon-sword.png, hero-armor.png, hero-helmet.png, hero-shield.png,
+hero-hands.png, hero-legs.png, hero-belt.png, hero-amulet.png,
+hero-earrings.png) and the bare base body (hero.png, issue #13):
+  Original pixel art created for HEXREALMS, layered pixel-in-pixel.
+  Also dedicated to the public domain (CC0 1.0).

@@ -8,8 +8,9 @@ import { hexKey, type Terrain } from "@hexrealms/game-domain";
 import type { WorldEventKind, WorldView } from "@hexrealms/game-contracts";
 import { hexToInt, type SpriteSlot } from "@hexrealms/game-content";
 import { legalMoveTargets } from "../game/moves.js";
+import { playerAvatarLayers } from "../game/avatar.js";
 import { theme } from "../content.js";
-import { getContentSprite, spriteTextureKey } from "../content-sprites.js";
+import { getContentSprite, getSpriteByUrl, spriteTextureKey } from "../content-sprites.js";
 
 // Стили тайлов — из активного контент-пака (issue 3).
 const TERRAIN_COLORS = Object.fromEntries(
@@ -235,7 +236,7 @@ export class WorldScene extends Phaser.Scene {
 
     // Маркер игрока — персистентный: ходит твином между гексами (GH #3).
     const p = hexToPixel(view.playerPosition.q, view.playerPosition.r);
-    this.updateHeroMarker(p.x, p.y, worldChanged);
+    this.updateHeroMarker(p.x, p.y, worldChanged, view.inventory.equipment);
     // Герой сходил — кольцо выбора гекса больше неактуально, убираем.
     if (
       this.lastPlayerPos &&
@@ -301,14 +302,43 @@ export class WorldScene extends Phaser.Scene {
     });
   }
 
+  /** Композитная текстура аватара по экипировке (issue #13); null — не готово. */
+  private ensureHeroAvatarTexture(
+    equipment: Parameters<typeof playerAvatarLayers>[1],
+  ): string | null {
+    const layers = playerAvatarLayers(theme, equipment);
+    if (!layers) return null;
+    const key = `hero-avatar:${layers.join("|")}`;
+    if (this.textures.exists(key)) return key;
+    const imgs: HTMLImageElement[] = [];
+    for (const src of layers) {
+      const img = getSpriteByUrl(src);
+      if (!img) return null; // слои ещё грузятся — фолбэк ниже
+      imgs.push(img);
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = 16;
+    canvas.height = 16;
+    const ctx = canvas.getContext("2d")!;
+    for (const img of imgs) ctx.drawImage(img, 0, 0);
+    this.textures.addCanvas(key, canvas);
+    return key;
+  }
+
   /** Создаёт или двигает маркер героя; при worldChanged — без твина. */
-  private updateHeroMarker(x: number, y: number, jump: boolean): void {
-    const heroImg = getContentSprite("hero");
-    if (heroImg) {
-      const key = spriteTextureKey("hero");
-      if (!this.textures.exists(key)) this.textures.addImage(key, heroImg);
-      if (!(this.heroMarker instanceof Phaser.GameObjects.Image)) {
-        // Первое создание или замена фолбэк-круга на спрайт.
+  private updateHeroMarker(
+    x: number,
+    y: number,
+    jump: boolean,
+    equipment: Parameters<typeof playerAvatarLayers>[1],
+  ): void {
+    const key = this.ensureHeroAvatarTexture(equipment);
+    if (key) {
+      if (
+        !(this.heroMarker instanceof Phaser.GameObjects.Image) ||
+        this.heroMarker.texture.key !== key
+      ) {
+        // Первое создание, замена фолбэк-круга или смена экипировки.
         this.heroMarker?.destroy();
         this.heroMarker = this.add.image(x, y - 2, key).setScale(SPRITE_SCALE);
         return;

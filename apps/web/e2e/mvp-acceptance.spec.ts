@@ -398,9 +398,11 @@ test("критерий 6: бой через UI до победы, награды
         expect(goldAfter).toBeGreaterThan(goldBefore);
         break;
       }
-      // Поражение: к «К карте» и к следующему боевому событию.
+      // Поражение (issue #23): герой возрождается на спавне — следующий
+      // маршрут считаем от спавна, а не от гекса боя.
       await page.getByTestId("back-to-map").click();
       await expect(page.getByTestId("map-canvas")).toBeVisible();
+      position = map.spawn;
     }
   }
   expect(won, "хотя бы один бой должен закончиться победой с наградами").toBe(true);

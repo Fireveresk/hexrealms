@@ -24,6 +24,7 @@ import {
 } from "@hexrealms/game-contracts";
 import { createGameServer } from "../src/main.js";
 import { CommandHandler } from "../src/commands.js";
+import { MemoryPersistence } from "../src/persistence/index.js";
 import { DUNGEON_RADIUS, WorldStore, memberOf } from "../src/store.js";
 
 let server: ReturnType<typeof createGameServer>;
@@ -201,6 +202,87 @@ describe("issue 16: полный боевой цикл (победа)", () => {
     // Событие боя разрешено.
     expect(state.pendingEvents.has(battle!.id)).toBe(false);
     expect(state.resolvedEvents.has(battle!.id)).toBe(true);
+  });
+});
+
+describe("issue 23: респаун на спавне после поражения", () => {
+  it("defeat → позиция героя = спавн мира; состояние переживает рестарт", async () => {
+    const persistence = new MemoryPersistence();
+    const store = new WorldStore(persistence);
+    const handler = new CommandHandler(store);
+    const state = await store.createWorld("hero", "respawn-defeat", "small");
+    const battle = state.map.events.find((e) => e.kind === "battle")!;
+    memberOf(state, "hero").position = { q: battle.q, r: battle.r };
+
+    const started = await handler.execute(
+      { type: "ResolveEvent", worldId: state.worldId, eventId: battle.id },
+      "hero",
+    );
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    const cs = started.events.find((e) => e.type === "CombatStarted") as CombatStartedEvent;
+
+    // Детерминированное поражение: у героя 1 HP, у врагов — запас прочности.
+    const entry = (await store.getCombat(cs.combatId))!;
+    const player = entry.combat.actors.find((a) => a.id === "player")!;
+    player.hp = 1;
+    for (const a of entry.combat.actors) {
+      if (a.side === "enemy") a.hp = a.maxHp = 1000;
+    }
+    await store.saveCombatEntry(entry);
+
+    let last: CombatActionResolvedEvent | undefined;
+    for (let i = 0; i < 100; i++) {
+      const r = await handler.execute(
+        { type: "SubmitCombatAction", combatId: cs.combatId, action: { kind: "attack" } },
+        "hero",
+      );
+      expect(r.ok).toBe(true);
+      if (!r.ok) break;
+      last = r.events.find((e) => e.type === "CombatActionResolved") as CombatActionResolvedEvent;
+      if (last.state === "victory" || last.state === "defeat" || last.state === "retreat") break;
+    }
+    expect(last).toBeDefined();
+    expect(last!.state).toBe("defeat");
+    expect(memberOf(state, "hero").position).toEqual(state.map.spawn);
+
+    // Респаун персистентен: новый стор над той же персистентностью.
+    const store2 = new WorldStore(persistence);
+    const restored = (await store2.get(state.worldId))!;
+    expect(memberOf(restored, "hero").position).toEqual(restored.map.spawn);
+  });
+
+  it("победа не трогает позицию (остаёмся на гексе боя)", async () => {
+    const store = new WorldStore();
+    const handler = new CommandHandler(store);
+    // Не каждый сид малой карты содержит бой — берём гарантированный.
+    const { seed } = seedWithEvent("battle", "respawn-win");
+    const state = await store.createWorld("hero", seed, "small");
+    const battle = state.map.events.find((e) => e.kind === "battle")!;
+    memberOf(state, "hero").experience = 10000; // гарантированная победа
+    memberOf(state, "hero").position = { q: battle.q, r: battle.r };
+
+    const started = await handler.execute(
+      { type: "ResolveEvent", worldId: state.worldId, eventId: battle.id },
+      "hero",
+    );
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    const cs = started.events.find((e) => e.type === "CombatStarted") as CombatStartedEvent;
+    for (let i = 0; i < 100; i++) {
+      const r = await handler.execute(
+        { type: "SubmitCombatAction", combatId: cs.combatId, action: { kind: "attack" } },
+        "hero",
+      );
+      expect(r.ok).toBe(true);
+      if (!r.ok) break;
+      const last = r.events.find((e) => e.type === "CombatActionResolved") as CombatActionResolvedEvent;
+      if (last.state === "victory" || last.state === "defeat" || last.state === "retreat") {
+        expect(last.state).toBe("victory");
+        break;
+      }
+    }
+    expect(memberOf(state, "hero").position).toEqual({ q: battle.q, r: battle.r });
   });
 });
 

@@ -847,6 +847,13 @@ export class CommandHandler {
     const catchupEffects = this.runEnemyTurns(entry);
     if (entry.combat.phase !== "actor_turn") {
       // Бой завершился до хода игрока (например, поражение от стартовых ходов).
+      // Респаун на спавне (issue #23) и здесь: герой погиб, не сделав ход.
+      if (entry.combat.phase === "defeat" && !entry.pvp) {
+        const actor = memberOf(state, playerId);
+        const map = state.dungeonRun ? state.dungeonRun.map : state.map;
+        actor.position = { ...map.spawn };
+        await this.store.persistSnapshot(state);
+      }
       await this.store.saveCombatEntry(entry);
       const event: DomainEvent = {
         type: "CombatActionResolved",
@@ -927,6 +934,15 @@ export class CommandHandler {
       }
       // Кампания (issue #12): победа в любом PvE-бою — прогресс «охоты».
       questEvents.push(...this.store.progressCampaign(state, playerId, "hunt"));
+      await this.store.persistSnapshot(state);
+    } else if (combat.phase === "defeat" && !entry.pvp) {
+      // Респаун на месте спавна (issue #23): герой возрождается дома, а не
+      // остаётся на гексе боя. В данже — спавн карты данжа. PvP-арена не
+      // трогает позицию в домашнем мире. Фаза после ходов врагов: поражение
+      // могло наступить и не на действии игрока.
+      const actor = memberOf(state, playerId);
+      const map = state.dungeonRun ? state.dungeonRun.map : state.map;
+      actor.position = { ...map.spawn };
       await this.store.persistSnapshot(state);
     }
 

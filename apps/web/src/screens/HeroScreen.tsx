@@ -52,6 +52,29 @@ export function HeroScreen() {
   );
   const stats = applyEquipment(base, equippedIds);
 
+  /** Слот «куклы»: экипирован — клик снимает предмет. */
+  const renderSlot = (slot: (typeof SLOT_ORDER)[number]) => {
+    const id = view.inventory.equipment[slot];
+    const item = id ? itemById(id) : undefined;
+    return (
+      <button
+        key={slot}
+        type="button"
+        disabled={!item}
+        onClick={() => id && void gameStore.unequipItem(id)}
+        className="rounded bg-slate-900/70 border border-slate-800 px-2 py-1 text-left text-xs active:bg-slate-800 disabled:opacity-60"
+        data-testid={`hero-slot-${slot}`}
+      >
+        <span className="block text-[10px] uppercase tracking-wide text-slate-500">
+          {SLOT_LABELS[slot]}
+        </span>
+        <span className={item ? "text-amber-300" : "text-slate-600"}>
+          {item ? `${item.name} · снять` : "— пусто —"}
+        </span>
+      </button>
+    );
+  };
+
   return (
     <div
       className="flex-1 min-h-0 overflow-y-auto px-4 py-3 flex flex-col gap-4 text-sm"
@@ -107,24 +130,28 @@ export function HeroScreen() {
             const owned = view.hero.perks.includes(perk.id);
             const canPick = view.hero.pendingPerkChoice && !owned;
             return (
-              <li
-                key={perk.id}
-                className={`rounded border px-2 py-1.5 text-xs ${
-                  owned
-                    ? "bg-emerald-950/60 border-emerald-800"
-                    : canPick
-                      ? "bg-violet-950/50 border-violet-700"
-                      : "bg-slate-900/70 border-slate-800 opacity-60"
-                }`}
-                data-testid={`perk-node-${perk.id}`}
-              >
-                <span className="font-medium">{owned ? "✓ " : ""}{perk.name}</span>
-                <span className="text-slate-400"> — {perk.description}</span>
-                {!owned && (
-                  <span className="block text-[10px] text-slate-500">
-                    {canPick ? "можно выбрать при следующем левел-апе" : "откроется при левел-апе"}
-                  </span>
-                )}
+              <li key={perk.id} data-testid={`perk-node-${perk.id}`}>
+                <button
+                  type="button"
+                  disabled={!canPick}
+                  onClick={() => canPick && void gameStore.choosePerk(perk.id)}
+                  className={`w-full rounded border px-2 py-1.5 text-left text-xs ${
+                    owned
+                      ? "bg-emerald-950/60 border-emerald-800"
+                      : canPick
+                        ? "bg-violet-950/50 border-violet-700 active:bg-violet-900/60"
+                        : "bg-slate-900/70 border-slate-800 opacity-60"
+                  }`}
+                  data-testid={`perk-pick-${perk.id}`}
+                >
+                  <span className="font-medium">{owned ? "✓ " : ""}{perk.name}</span>
+                  <span className="text-slate-400"> — {perk.description}</span>
+                  {!owned && (
+                    <span className="block text-[10px] text-slate-500">
+                      {canPick ? "нажмите, чтобы выбрать" : "откроется при левел-апе"}
+                    </span>
+                  )}
+                </button>
               </li>
             );
           })}
@@ -133,26 +160,37 @@ export function HeroScreen() {
 
       <section data-testid="hero-equipment">
         <p className="font-semibold mb-1">Экипировка</p>
-        <div className="flex flex-col gap-1">
-          {SLOT_ORDER.map((slot) => {
-            const id = view.inventory.equipment[slot];
-            const item = id ? itemById(id) : undefined;
+        {/* «Кукла» (issue #14): слоты вокруг портрета, как в классических RPG.
+            Портрет общий с hero-stats; при клике по экипированному слоту —
+            снять. */}
+        <div className="flex items-start justify-center gap-3">
+          <div className="flex flex-col gap-1 w-32">
+            {(["weapon", "shield", "hands", "belt"] as const).map(renderSlot)}
+          </div>
+          {(() => {
+            const layers = playerAvatarLayers(theme, view.inventory.equipment);
+            if (!layers) return null;
             return (
-              <button
-                key={slot}
-                type="button"
-                disabled={!item}
-                onClick={() => id && void gameStore.unequipItem(id)}
-                className="flex items-center justify-between rounded bg-slate-900/70 border border-slate-800 px-2 py-1 text-xs active:bg-slate-800 disabled:opacity-60"
-                data-testid={`hero-slot-${slot}`}
+              <span
+                className="relative inline-block h-24 w-24 shrink-0 overflow-hidden rounded-lg border border-slate-700 bg-slate-900 self-center"
+                data-testid="hero-doll"
               >
-                <span className="text-slate-400">{SLOT_LABELS[slot]}</span>
-                <span className={item ? "text-amber-300" : "text-slate-600"}>
-                  {item ? `${item.name} · снять` : "— пусто —"}
-                </span>
-              </button>
+                {layers.map((src) => (
+                  <img
+                    key={src}
+                    src={src}
+                    alt=""
+                    width={96}
+                    height={96}
+                    className="pixel-art absolute inset-0"
+                  />
+                ))}
+              </span>
             );
-          })}
+          })()}
+          <div className="flex flex-col gap-1 w-32">
+            {(["helmet", "armor", "legs", "amulet", "earrings"] as const).map(renderSlot)}
+          </div>
         </div>
       </section>
 

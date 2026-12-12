@@ -130,8 +130,8 @@ export interface GameApi {
   command(cmd: Command): Promise<DomainEvent[]>;
   getView(worldId: string): Promise<WorldView>;
   getCombat(combatId: string): Promise<CombatView | null>;
-  /** Открытый рейтинг PvP (issue #17): без авторизации. */
-  getLeaderboard(): Promise<LeaderboardEntry[]>;
+  /** Открытый рейтинг PvP (issue #17): без авторизации; limit ≤ 500. */
+  getLeaderboard(limit?: number): Promise<LeaderboardEntry[]>;
   eventsUrl(worldId: string): string;
 }
 
@@ -190,8 +190,8 @@ export const api: GameApi = {
     return CombatViewSchema.parse(await res.json());
   },
 
-  async getLeaderboard() {
-    const res = await get("/v1/leaderboard");
+  async getLeaderboard(limit?: number) {
+    const res = await get(`/v1/leaderboard${limit ? `?limit=${limit}` : ""}`);
     if (!res.ok) throw await readError(res);
     const body = (await res.json()) as { entries: LeaderboardEntry[] };
     return body.entries;

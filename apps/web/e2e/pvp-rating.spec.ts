@@ -87,9 +87,9 @@ test("рейтинговый PvP: поединок → дельта рейтин
     expect(loseText).toContain("984");
 
     // Открытая таблица: записи обоих участников с верными рейтингами
-    // (ищем по playerId — таблица режется топ-50, на рестартах локально
-    // в памяти сервера накапливаются игроки прошлых прогонов).
-    const board = await request.get(`${API}/v1/leaderboard`);
+    // (ищем по playerId; limit=500 — на дев-сервере с долгоживущей памятью
+    // топ-50 режет свежих игроков прошлых прогонов).
+    const board = await request.get(`${API}/v1/leaderboard?limit=500`);
     expect(board.ok()).toBe(true);
     const { entries } = (await board.json()) as {
       entries: Array<{

@@ -62,3 +62,12 @@ describe("предметы и экипировка (issue 5)", () => {
     expect(p2.maxHp).toBe(p1.maxHp + 5);
   });
 });
+
+describe("describeItemEffects (issue #21: тултипы)", () => {
+  it("собирает модификаторы в читаемую строку", async () => {
+    const { describeItemEffects, itemById } = await import("../src/items.js");
+    expect(describeItemEffects(itemById("chainmail")!)).toBe("+4 защита, +10 здоровье");
+    expect(describeItemEffects(itemById("kite-shield")!)).toBe("+4 защита, -1 скорость");
+    expect(describeItemEffects(itemById("healing-potion")!)).toBe("лечит 12 HP в бою");
+  });
+});

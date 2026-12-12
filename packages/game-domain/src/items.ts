@@ -74,6 +74,24 @@ export function itemById(id: string): ItemDef | undefined {
   return ITEMS.find((i) => i.id === id);
 }
 
+/**
+ * Человекочитаемое описание эффектов предмета (issue #21: тултипы).
+ * "+4 атака, +10 здоровье"; расходник — "лечит 12 HP в бою".
+ */
+export function describeItemEffects(item: ItemDef): string {
+  const parts: string[] = [];
+  const m = item.modifiers;
+  const push = (label: string, value: number | undefined) => {
+    if (value) parts.push(`${value > 0 ? "+" : ""}${value} ${label}`);
+  };
+  push("атака", m.attack);
+  push("защита", m.defense);
+  push("здоровье", m.maxHp);
+  push("скорость", m.speed);
+  if (item.use) parts.push(`лечит ${item.use.heal} HP в бою`);
+  return parts.length > 0 ? parts.join(", ") : "без эффектов";
+}
+
 export interface EquipmentState {
   weapon: string | null;
   shield: string | null;

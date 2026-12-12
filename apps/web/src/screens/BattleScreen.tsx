@@ -349,6 +349,7 @@ export function BattleScreen() {
                 className="flex-1 rounded-lg bg-violet-700 px-4 py-2 text-sm font-medium text-white active:bg-violet-800 disabled:opacity-40"
                 onClick={() => void gameStore.useAbility(ability.abilityId)}
                 data-testid={`ability-${ability.abilityId}`}
+                title={`${ability.name}: мощная атака с перезарядкой несколько раундов`}
               >
                 {ability.remainingRounds > 0
                   ? `${ability.name} · ${ability.remainingRounds} раунд.`

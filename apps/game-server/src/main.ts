@@ -293,9 +293,13 @@ export function createGameServer(options: GameServerOptions = {}) {
     }
 
     // Рейтинговый PvP (issue #17): открытая таблица лидеров — без авторизации.
+    // limit до 500: на дев-серверах с долгоживущей памятью топ-50 режет
+    // свежих игроков (флак локальных прогонов, issue #21).
     if (req.method === "GET" && path === "/v1/leaderboard") {
       const theme = contentRegistry.getTheme(packId);
-      const rows = await players.standings(50);
+      const rawLimit = Number.parseInt(url.searchParams.get("limit") ?? "", 10);
+      const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 500) : 50;
+      const rows = await players.standings(limit);
       const entries = await Promise.all(
         rows.map(async (s) => {
           // Имя игрока (issue #19) + звёзды за перки; без имени — дефолт темы.

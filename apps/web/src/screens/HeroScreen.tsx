@@ -7,6 +7,7 @@ import {
   EQUIP_SLOTS,
   PERKS,
   applyEquipment,
+  describeItemEffects,
   itemById,
   levelForExperience,
   playerStats,
@@ -64,6 +65,11 @@ export function HeroScreen() {
         onClick={() => id && void gameStore.unequipItem(id)}
         className="rounded bg-slate-900/70 border border-slate-800 px-2 py-1 text-left text-xs active:bg-slate-800 disabled:opacity-60"
         data-testid={`hero-slot-${slot}`}
+        title={
+          item
+            ? `${item.name} — ${describeItemEffects(item)}. Клик — снять.`
+            : `${SLOT_LABELS[slot]} — пустой слот. Найдите предмет в сокровищах.`
+        }
       >
         <span className="block text-[10px] uppercase tracking-wide text-slate-500">
           {SLOT_LABELS[slot]}
@@ -143,6 +149,7 @@ export function HeroScreen() {
                         : "bg-slate-900/70 border-slate-800 opacity-60"
                   }`}
                   data-testid={`perk-pick-${perk.id}`}
+                  title={`${perk.name}: ${perk.description}`}
                 >
                   <span className="font-medium">{owned ? "✓ " : ""}{perk.name}</span>
                   <span className="text-slate-400"> — {perk.description}</span>
@@ -211,6 +218,7 @@ export function HeroScreen() {
                     onClick={() => void gameStore.useItem(id)}
                     className="flex items-center justify-between rounded bg-emerald-950/60 border border-emerald-800 px-2 py-1.5 text-left text-xs text-emerald-100 active:bg-emerald-900"
                     data-testid={`hero-item-${id}`}
+                    title={`${item.name} — ${describeItemEffects(item)}. Применяется в бою.`}
                   >
                     <span>🧪 {item.name} — применить в бою</span>
                     <span className="text-slate-500">{SLOT_LABELS[item.slot]}</span>
@@ -227,6 +235,7 @@ export function HeroScreen() {
                   }
                   className="flex items-center justify-between rounded bg-slate-900/70 border border-slate-800 px-2 py-1.5 text-left text-xs active:bg-slate-800"
                   data-testid={`hero-item-${id}`}
+                  title={`${item.name} — ${describeItemEffects(item)}. Клик — ${equipped ? "снять" : "надеть"}.`}
                 >
                   <span>
                     {equipped ? "✓ " : ""}

@@ -123,8 +123,9 @@ export function BattleScreen() {
   // PvP (issue #8): актор запросившего игрока — youActorId ("player" в PvE).
   const yourActorId = combat.youActorId ?? "player";
   const you = combat.actors.find((a) => a.id === yourActorId);
-  // В PvE ходит всегда игрок после автоходов врагов; в PvP — строго по очереди.
-  const yourTurn = !combat.pvp || combat.currentActorId === yourActorId;
+  // Очередь — по currentActorId в обоих режимах: сервер прогоняет автоходы
+  // врагов до очереди игрока ещё при старте боя (issue #20: индикация PvE).
+  const yourTurn = combat.currentActorId === yourActorId;
   const youWon =
     combat.state === "victory"
       ? you?.side === "player"
@@ -168,10 +169,19 @@ export function BattleScreen() {
         </span>
       </div>
 
-      {/* PvP (issue #8): чужая очередь — ждём ход соперника. */}
-      {combat.pvp && !terminal && !yourTurn && (
-        <p className="rounded-lg border border-amber-900/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-200" data-testid="opponent-turn">
-          Ход соперника — ждите…
+      {/* Чужая очередь (issue #8 — PvP, issue #20 — PvE): ждём ход противника. */}
+      {!terminal && !yourTurn && (
+        <p
+          className="rounded-lg border border-amber-900/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-200"
+          data-testid={combat.pvp ? "opponent-turn" : "enemy-turn"}
+        >
+          {combat.pvp ? "Ход соперника — ждите…" : "Ход врага — ждите…"}
+        </p>
+      )}
+      {/* Своя очередь (issue #20): явная подпись вместо угадывания по кнопкам. */}
+      {!terminal && yourTurn && (
+        <p className="text-[11px] text-emerald-300/80" data-testid="your-turn">
+          Ваш ход
         </p>
       )}
 

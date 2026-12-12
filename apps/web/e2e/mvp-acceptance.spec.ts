@@ -368,6 +368,8 @@ test("критерий 6: бой через UI до победы, награды
 
       await page.getByTestId("event-action").click(); // "Вступить в бой"
       await expect(page.getByTestId("battle-screen")).toBeVisible({ timeout: 10_000 });
+      // Issue #20: в PvE-бою явно видно, чья очередь.
+      await expect(page.getByTestId("your-turn")).toBeVisible();
 
       // Цикл боя: умение, когда готово, иначе атака. Вражеские ходы —
       // на сервере; ждём терминальную панель результата.

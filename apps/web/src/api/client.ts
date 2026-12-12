@@ -98,6 +98,15 @@ export interface WorldSummary {
   campaign?: boolean;
 }
 
+/** Строка открытой таблицы лидеров (issue #17). */
+export interface LeaderboardEntry {
+  playerId: string;
+  name: string;
+  rating: number;
+  pvpWins: number;
+  pvpLosses: number;
+}
+
 /** Интерфейс для подмены в тестах. */
 export interface GameApi {
   register(email: string, password: string): Promise<AuthResult>;
@@ -107,6 +116,8 @@ export interface GameApi {
   command(cmd: Command): Promise<DomainEvent[]>;
   getView(worldId: string): Promise<WorldView>;
   getCombat(combatId: string): Promise<CombatView | null>;
+  /** Открытый рейтинг PvP (issue #17): без авторизации. */
+  getLeaderboard(): Promise<LeaderboardEntry[]>;
   eventsUrl(worldId: string): string;
 }
 
@@ -163,6 +174,13 @@ export const api: GameApi = {
     if (res.status === 404) return null;
     if (!res.ok) throw await readError(res);
     return CombatViewSchema.parse(await res.json());
+  },
+
+  async getLeaderboard() {
+    const res = await get("/v1/leaderboard");
+    if (!res.ok) throw await readError(res);
+    const body = (await res.json()) as { entries: LeaderboardEntry[] };
+    return body.entries;
   },
 
   eventsUrl(worldId) {

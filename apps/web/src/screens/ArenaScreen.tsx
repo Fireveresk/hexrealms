@@ -12,10 +12,17 @@ import { playSound } from "../audio.js";
 const BOT_OFFER_MS = 15_000;
 
 export function ArenaScreen() {
-  const { arena, view, error, connected } = useGameStore();
+  const { arena, view, error, connected, leaderboard } = useGameStore();
   const level = view ? levelForExperience(view.experience) : 1;
   const queued = arena.status === "queued";
   const matched = arena.status === "matched";
+  const myId = view?.playerId ?? null;
+  const myStanding = leaderboard?.find((e) => e.playerId === myId) ?? null;
+
+  // Рейтинг (issue #17): подгружаем таблицу, чтобы показать свой рейтинг.
+  useEffect(() => {
+    void gameStore.refreshLeaderboard();
+  }, []);
 
   // 15 с в очереди без пары → автоматически спарринг с ботом.
   useEffect(() => {
@@ -31,8 +38,28 @@ export function ArenaScreen() {
     >
       <h2 className="text-lg font-semibold">Арена · PvP 1v1</h2>
       <p className="text-sm text-slate-400 text-center">
-        Дружеский бой героев по уровню ({level} ур.). Без рейтинга — только честный поединок.
+        Рейтинговый бой героев по уровню ({level} ур.). Победа и поражение меняют рейтинг Elo;
+        спарринг с ботом — без изменений.
       </p>
+
+      {myStanding && (
+        <p className="rounded-lg border border-amber-900/60 bg-amber-950/30 px-3 py-2 text-sm text-amber-200" data-testid="arena-rating">
+          Ваш рейтинг: <span className="font-semibold tabular-nums">{myStanding.rating}</span>
+          {" · "}побед {myStanding.pvpWins} · поражений {myStanding.pvpLosses}
+        </p>
+      )}
+
+      <button
+        type="button"
+        className="rounded-lg bg-slate-800 px-4 py-2 text-sm text-slate-300 active:bg-slate-700"
+        onClick={() => {
+          playSound("click");
+          void gameStore.openLeaderboard();
+        }}
+        data-testid="arena-leaderboard"
+      >
+        Таблица лидеров
+      </button>
 
       {error && (
         <p className="rounded-lg border border-rose-800 bg-rose-950/40 px-3 py-2 text-xs text-rose-300" data-testid="arena-error">

@@ -333,6 +333,17 @@ export const CombatActionResolvedEventSchema = z
           .strict(),
       )
       .optional(),
+    // Рейтинговый PvP (issue #17): новые рейтинги сторон поединка —
+    // клиент показывает дельту каждому участнику.
+    pvpResult: z
+      .object({
+        winnerPlayerId: z.string(),
+        loserPlayerId: z.string(),
+        winnerRating: z.number().int(),
+        loserRating: z.number().int(),
+      })
+      .strict()
+      .optional(),
     occurredAt: z.string(),
   })
   .strict();

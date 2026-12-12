@@ -137,6 +137,9 @@ class FakeApi implements GameApi {
   async getCombat() {
     return this.combatView;
   }
+  async getLeaderboard() {
+    return [];
+  }
   eventsUrl() {
     return "ws://localhost:9/v1/events";
   }

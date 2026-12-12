@@ -126,6 +126,8 @@ export interface CombatSnapshot {
   pvp?: boolean | undefined;
   /** PvP: playerId участников в порядке акторов ("player", "enemy-1"). */
   pvpPlayers?: string[] | undefined;
+  /** PvP (issue #17): исход уже зачислён в рейтинг — не дублировать. */
+  ratingRecorded?: boolean | undefined;
 }
 
 export interface Persistence {

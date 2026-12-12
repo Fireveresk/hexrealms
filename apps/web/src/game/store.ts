@@ -6,9 +6,9 @@
 import { useSyncExternalStore } from "react";
 import type { CombatView, DomainEvent, WorldView } from "@hexrealms/game-contracts";
 import type { CombatEffect } from "@hexrealms/game-domain";
-import { api as defaultApi, getSavedWorldId, getToken, saveWorldId, setToken, type GameApi, type WorldSummary } from "../api/client.js";
+import { api as defaultApi, getSavedWorldId, getToken, saveWorldId, setToken, type GameApi, type LeaderboardEntry, type WorldSummary } from "../api/client.js";
 
-export type Screen = "map" | "battle" | "hero" | "auth" | "menu" | "worlds" | "arena";
+export type Screen = "map" | "battle" | "hero" | "auth" | "menu" | "worlds" | "arena" | "leaderboard";
 
 export interface GameState {
   status: "idle" | "loading" | "ready" | "error";
@@ -36,6 +36,15 @@ export interface GameState {
   notice: string | null;
   /** PvP-арена (issue #8): подбор соперника, статус очереди. */
   arena: { status: "idle" | "queued" | "matched"; opponent: string | null };
+  /** Открытая таблица лидеров (issue #17); null — не загружена. */
+  leaderboard: LeaderboardEntry[] | null;
+  /** Исход последнего PvP-поединка (issue #17): дельта рейтинга в бою. */
+  lastPvpResult: {
+    winnerPlayerId: string;
+    loserPlayerId: string;
+    winnerRating: number;
+    loserRating: number;
+  } | null;
 }
 
 const initialState: GameState = {
@@ -53,6 +62,8 @@ const initialState: GameState = {
   worlds: null,
   notice: null,
   arena: { status: "idle", opponent: null },
+  leaderboard: null,
+  lastPvpResult: null,
 };
 
 export interface StoreDeps {
@@ -64,6 +75,10 @@ export function createGameStore({ api }: StoreDeps) {
   const listeners = new Set<() => void>();
   let ws: WebSocket | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  // Issue #17: init не идемпотентен при повторном входе (StrictMode гонит
+  // effect дважды: dispose сбрасывает status → второй init создавал второй
+  // мир, а события арены уходили в первый). В полёте — только один init.
+  let initInFlight: Promise<void> | null = null;
 
   function set(patch: Partial<GameState>): void {
     state = { ...state, ...patch };
@@ -136,6 +151,7 @@ export function createGameStore({ api }: StoreDeps) {
               ? { combatId: event.combatId, logLength: event.log.length, effects: event.effects }
               : null,
           ...(event.rewards ? { lastCombatRewards: event.rewards } : {}),
+          ...(event.pvpResult ? { lastPvpResult: event.pvpResult } : {}),
         });
         // Терминальная фаза: вернём игрока на карту с актуальными наградами.
         if (event.state === "victory" || event.state === "defeat" || event.state === "retreat") {
@@ -196,6 +212,22 @@ export function createGameStore({ api }: StoreDeps) {
     /** Создать мир или возобновить сохранённый (критерий resume). */
     async init(): Promise<void> {
       if (state.status === "loading" || state.status === "ready") return;
+      // Issue #17: повторный вход в полёте первого (StrictMode гонит effect
+      // дважды: dispose сбрасывает состояние между заходами) — тот же промис,
+      // а не второй мир. Но если dispose успел сбросить состояние — вход
+      // повторяем: мир уже сохранён, это просто resume.
+      if (initInFlight) {
+        await initInFlight;
+        if (state.status === "idle") return this.init();
+        return;
+      }
+      initInFlight = this.doInit().finally(() => {
+        initInFlight = null;
+      });
+      return initInFlight;
+    },
+
+    async doInit(): Promise<void> {
       // Без токена — на экран входа/регистрации (issue #7).
       if (!getToken()) {
         set({ status: "ready", screen: "auth", error: null });
@@ -277,6 +309,21 @@ export function createGameStore({ api }: StoreDeps) {
     /** Показать меню режимов. */
     showMenu(): void {
       set({ screen: "menu", notice: null });
+    },
+
+    /** Обновить таблицу лидеров (issue #17) без смены экрана. */
+    async refreshLeaderboard(): Promise<void> {
+      try {
+        set({ leaderboard: await api.getLeaderboard(), error: null });
+      } catch (err) {
+        set({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
+    /** Открытая таблица лидеров (issue #17): грузим при входе на экран. */
+    async openLeaderboard(): Promise<void> {
+      set({ screen: "leaderboard" });
+      await this.refreshLeaderboard();
     },
 
     /** Выбор режима: одиночный — к списку миров; сетевой — арена PvP;
@@ -458,7 +505,13 @@ export function createGameStore({ api }: StoreDeps) {
 
     /** Закрыть терминальный бой и вернуться на карту (issue 19). */
     closeCombat(): void {
-      set({ combat: null, screen: "map", lastCombatRewards: null, arena: { status: "idle", opponent: null } });
+      set({
+        combat: null,
+        screen: "map",
+        lastCombatRewards: null,
+        lastPvpResult: null,
+        arena: { status: "idle", opponent: null },
+      });
       // Issue #15: без перевывода проекции сцена не перерисовывается — на
       // гексе под курсором оставалось кольцо выбора («курсор прилипает»).
       void refreshView();

@@ -53,7 +53,7 @@ const OUTCOME_TITLES: Record<string, string> = {
 };
 
 export function BattleScreen() {
-  const { combat, lastCombatRewards, view, combatFx } = useGameStore();
+  const { combat, lastCombatRewards, view, combatFx, lastPvpResult } = useGameStore();
   // Левел-ап (issue 4): пока ждёт выбор усиления — показываем варианты.
   const perkOptions = view?.hero.pendingPerkChoice
     ? PERKS.filter((p) => !view.hero.perks.includes(p.id))
@@ -131,6 +131,16 @@ export function BattleScreen() {
       : combat.state === "defeat"
         ? you?.side === "enemy"
         : false;
+  // Рейтинг (issue #17): дельта рейтинга по исходу PvP-поединка.
+  const myPlayerId = view?.playerId ?? null;
+  const myPvpSide =
+    lastPvpResult && myPlayerId
+      ? lastPvpResult.winnerPlayerId === myPlayerId
+        ? "winner"
+        : lastPvpResult.loserPlayerId === myPlayerId
+          ? "loser"
+          : null
+      : null;
 
   // Анимации последнего действия (GH #1): только свежий ответ сервера —
   // по совпадению ключа с длиной лога, иначе твины перезапускались бы
@@ -259,6 +269,19 @@ export function BattleScreen() {
                   : "Поражение в поединке…"
               : (OUTCOME_TITLES[combat.state] ?? combat.state)}
           </p>
+          {/* Рейтинг (issue #17): новый рейтинг по исходу PvP-поединка. */}
+          {myPvpSide && lastPvpResult && (
+            <p
+              className={`text-xs tabular-nums ${
+                myPvpSide === "winner" ? "text-emerald-300" : "text-rose-300"
+              }`}
+              data-testid="pvp-rating-result"
+            >
+              {myPvpSide === "winner"
+                ? `Победа! Рейтинг: ${lastPvpResult.winnerRating}`
+                : `Поражение. Рейтинг: ${lastPvpResult.loserRating}`}
+            </p>
+          )}
           {perkOptions.length > 0 && (
             <div className="flex flex-col gap-1.5 fx-pop" data-testid="perk-choice">
               <p className="text-xs text-emerald-300">Новый уровень — выберите усиление:</p>

@@ -16,17 +16,18 @@ import {
   timestamp,
   uuid,
 } from "drizzle-orm/pg-core";
-import { eq, and, asc, sql } from "drizzle-orm";
+import { eq, and, asc, desc, inArray, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import type { DomainEvent } from "@hexrealms/game-contracts";
 import type { Combat } from "@hexrealms/game-domain";
+import { ELO_START, eloUpdate } from "@hexrealms/game-domain";
 import type {
   CombatSnapshot,
   Persistence,
   SequencedEvent,
   WorldSnapshot,
 } from "./types.js";
-import type { PlayerAccount, PlayerDirectory } from "../auth/players.js";
+import type { PlayerAccount, PlayerDirectory, PvpStanding } from "../auth/players.js";
 import { normalizeEmail } from "../auth/players.js";
 
 export const worlds = pgTable("worlds", {
@@ -80,6 +81,10 @@ export const players = pgTable("players", {
   email: text("email").notNull().unique(),
   passwordHash: text("password_hash").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  // Рейтинговый PvP (issue #17): Elo + статистика поединков.
+  rating: integer("rating").notNull().default(ELO_START),
+  pvpWins: integer("pvp_wins").notNull().default(0),
+  pvpLosses: integer("pvp_losses").notNull().default(0),
 });
 
 /** Активные бои (хвост issue 11): состояние целиком в jsonb, upsert на каждый ход. */
@@ -137,6 +142,10 @@ CREATE TABLE IF NOT EXISTS players (
   password_hash text NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+-- Рейтинговый PvP (issue #17): Elo + статистика поединков.
+ALTER TABLE players ADD COLUMN IF NOT EXISTS rating integer NOT NULL DEFAULT 1000;
+ALTER TABLE players ADD COLUMN IF NOT EXISTS pvp_wins integer NOT NULL DEFAULT 0;
+ALTER TABLE players ADD COLUMN IF NOT EXISTS pvp_losses integer NOT NULL DEFAULT 0;
 ALTER TABLE worlds ADD COLUMN IF NOT EXISTS dungeon_run jsonb;
 CREATE TABLE IF NOT EXISTS combats (
   id uuid PRIMARY KEY,
@@ -418,5 +427,47 @@ export class PostgresPlayerDirectory implements PlayerDirectory {
       passwordHash: row.passwordHash,
       createdAt: row.createdAt.toISOString(),
     };
+  }
+
+  /** Исход PvP-поединка (issue #17): Elo-обновление обоих игроков. */
+  async recordPvpResult(
+    winnerId: string,
+    loserId: string,
+  ): Promise<{ winner: PvpStanding; loser: PvpStanding }> {
+    const rows = await this.db
+      .select()
+      .from(players)
+      .where(inArray(players.id, [winnerId, loserId]));
+    const winner = rows.find((r) => r.id === winnerId);
+    const loser = rows.find((r) => r.id === loserId);
+    if (!winner || !loser) throw new Error("игрок не найден");
+    const next = eloUpdate(winner.rating, loser.rating);
+    await this.db
+      .update(players)
+      .set({ rating: next.winner, pvpWins: winner.pvpWins + 1 })
+      .where(eq(players.id, winnerId));
+    await this.db
+      .update(players)
+      .set({ rating: next.loser, pvpLosses: loser.pvpLosses + 1 })
+      .where(eq(players.id, loserId));
+    return {
+      winner: { playerId: winnerId, rating: next.winner, pvpWins: winner.pvpWins + 1, pvpLosses: winner.pvpLosses },
+      loser: { playerId: loserId, rating: next.loser, pvpWins: loser.pvpWins, pvpLosses: loser.pvpLosses + 1 },
+    };
+  }
+
+  /** Топ рейтинга (issue #17): открыто, без авторизации. */
+  async standings(limit: number): Promise<PvpStanding[]> {
+    const rows = await this.db
+      .select()
+      .from(players)
+      .orderBy(desc(players.rating))
+      .limit(limit);
+    return rows.map((r) => ({
+      playerId: r.id,
+      rating: r.rating,
+      pvpWins: r.pvpWins,
+      pvpLosses: r.pvpLosses,
+    }));
   }
 }

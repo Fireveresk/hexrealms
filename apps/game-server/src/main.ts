@@ -11,7 +11,7 @@ import { CommandSchema, PROTOCOL_VERSION } from "@hexrealms/game-contracts";
 import { createDefaultRegistry, DEFAULT_PACK_ID } from "@hexrealms/game-content";
 import { CommandHandler } from "./commands.js";
 import { buildCombatView } from "./combat-projection.js";
-import { WorldStore, buildWorldView } from "./store.js";
+import { WorldStore, buildWorldView, memberOf } from "./store.js";
 import { AuthError, signJwt, verifyJwt, type VerifyOptions } from "./auth/jwt.js";
 import { createJwksClient, type FetchLike } from "./auth/jwks.js";
 import { hashPassword, verifyPassword } from "./auth/password.js";
@@ -64,10 +64,10 @@ export function createGameServer(options: GameServerOptions = {}) {
   // Активный контент-пак (issue 3): packId из env, дефолт — "classic".
   const contentRegistry = createDefaultRegistry();
   const packId = process.env.CONTENT_PACK ?? DEFAULT_PACK_ID;
-  const handler = new CommandHandler(store, { registry: contentRegistry, packId });
+  const players = options.players ?? new MemoryPlayerDirectory();
+  const handler = new CommandHandler(store, { registry: contentRegistry, packId }, players);
   // Контент проекции (issue #16): имена врагов → типы на гексах карты.
   const viewContent = { enemyNames: contentRegistry.getTheme(packId).enemyNames };
-  const players = options.players ?? new MemoryPlayerDirectory();
 
   const getJwks = createJwksClient(
     options.jwksFetch ??
@@ -276,6 +276,26 @@ export function createGameServer(options: GameServerOptions = {}) {
         return;
       }
       res.end(JSON.stringify(buildWorldView(state, playerId, viewContent)));
+      return;
+    }
+
+    // Рейтинговый PvP (issue #17): открытая таблица лидеров — без авторизации.
+    if (req.method === "GET" && path === "/v1/leaderboard") {
+      const theme = contentRegistry.getTheme(packId);
+      const rows = await players.standings(50);
+      const entries = await Promise.all(
+        rows.map(async (s) => {
+          // Имя для таблицы — как в арене: базовое имя + звёзды за перки.
+          let name = theme.playerName;
+          const home = await store.playerWorld(s.playerId);
+          if (home) {
+            const stars = memberOf(home, s.playerId).hero.perks.length;
+            if (stars > 0) name = `${theme.playerName} ★${stars}`;
+          }
+          return { playerId: s.playerId, name, rating: s.rating, pvpWins: s.pvpWins, pvpLosses: s.pvpLosses };
+        }),
+      );
+      res.end(JSON.stringify({ entries }));
       return;
     }
 

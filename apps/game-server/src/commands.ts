@@ -46,6 +46,7 @@ import type {
 import { worldScopeKey } from "./persistence/index.js";
 import { toCombatActorView } from "./combat-projection.js";
 import { WorldStore, memberOf, type CombatEntry, type WorldState } from "./store.js";
+import type { PlayerDirectory } from "./auth/players.js";
 
 export type CommandResult =
   | { ok: true; events: DomainEvent[]; deduplicated: boolean }
@@ -69,7 +70,11 @@ export class CommandHandler {
   /** Очередь арены (issue #8): игроки, ждущие дружеского PvP-пара. */
   private arenaQueue: Array<{ playerId: string; level: number }> = [];
 
-  constructor(private store: WorldStore, private content: ContentOptions = {}) {}
+  constructor(
+    private store: WorldStore,
+    private content: ContentOptions = {},
+    private players?: PlayerDirectory,
+  ) {}
 
   /** Активная тема: контент врагов/героя из пака вместо хардкода (issue 3). */
   private theme(): ThemePack {
@@ -752,6 +757,55 @@ export class CommandHandler {
       const result = submitCombatAction(entry.combat, youActorId, domainAction);
       if (!result.ok) return reject(result.code, result.message);
       entry.combat = result.combat;
+
+      // Рейтинг (issue #17): терминальный исход зачисляем ровно один раз.
+      // Актор «player» — pvpPlayers[0], «enemy-1» — pvpPlayers[1]. Спарринг
+      // с ботом сюда не попадает (у него pvp: false).
+      let pvpResult:
+        | {
+            winnerPlayerId: string;
+            loserPlayerId: string;
+            winnerRating: number;
+            loserRating: number;
+          }
+        | undefined;
+      const phase = entry.combat.phase;
+      if (
+        this.players &&
+        !entry.ratingRecorded &&
+        (phase === "victory" || phase === "defeat" || phase === "retreat")
+      ) {
+        const first = entry.pvpPlayers?.[0];
+        const second = entry.pvpPlayers?.[1];
+        if (first && second) {
+          let winnerId: string;
+          let loserId: string;
+          if (phase === "victory") {
+            winnerId = first;
+            loserId = second;
+          } else if (phase === "defeat") {
+            winnerId = second;
+            loserId = first;
+          } else {
+            // Отступление: проиграл подавший команду.
+            loserId = youActorId === "player" ? first : second;
+            winnerId = loserId === first ? second : first;
+          }
+          try {
+            const recorded = await this.players.recordPvpResult(winnerId, loserId);
+            entry.ratingRecorded = true;
+            pvpResult = {
+              winnerPlayerId: winnerId,
+              loserPlayerId: loserId,
+              winnerRating: recorded.winner.rating,
+              loserRating: recorded.loser.rating,
+            };
+          } catch {
+            // Рейтинг не должен ломать бой: при сбое каталога — без начисления.
+            entry.ratingRecorded = true;
+          }
+        }
+      }
       await this.store.saveCombatEntry(entry);
       const event: DomainEvent = {
         type: "CombatActionResolved",
@@ -760,6 +814,7 @@ export class CommandHandler {
         actorId: youActorId,
         log: entry.combat.log,
         ...(result.effects.length > 0 ? { effects: result.effects } : {}),
+        ...(pvpResult ? { pvpResult } : {}),
         occurredAt: new Date().toISOString(),
       };
       for (const pid of entry.pvpPlayers ?? []) {

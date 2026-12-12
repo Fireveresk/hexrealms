@@ -203,6 +203,15 @@ describe("game store", () => {
     expect(store.getSnapshot().view?.playerPosition).toEqual({ q: 1, r: 0 });
   });
 
+  it("raiseAttribute шлёт команду RaiseAttribute (issue #22)", async () => {
+    await store.init();
+    await store.raiseAttribute("str");
+    expect(api.commands.at(-1)).toMatchObject({
+      type: "RaiseAttribute",
+      attribute: "str",
+    });
+  });
+
   it("CombatStarted по WS переключает экран на бой", async () => {
     await store.init();
     api.combatView = makeCombat();

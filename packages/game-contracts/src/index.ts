@@ -145,6 +145,17 @@ export const ChoosePerkCommandSchema = z
   .strict();
 export type ChoosePerkCommand = z.infer<typeof ChoosePerkCommandSchema>;
 
+/** Вложить очко характеристики (issue #22): очки даёт каждый левел-ап. */
+export const RaiseAttributeCommandSchema = z
+  .object({
+    type: z.literal("RaiseAttribute"),
+    commandId: z.string().uuid().optional(),
+    worldId: z.string().uuid(),
+    attribute: z.enum(["str", "agi", "con", "will"]),
+  })
+  .strict();
+export type RaiseAttributeCommand = z.infer<typeof RaiseAttributeCommandSchema>;
+
 /** Экипировать предмет (issue 5): itemId — из инвентаря мира. */
 export const EquipItemCommandSchema = z
   .object({
@@ -207,6 +218,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
   SubmitCombatActionCommandSchema,
   InviteToPartyCommandSchema,
   ChoosePerkCommandSchema,
+  RaiseAttributeCommandSchema,
   EquipItemCommandSchema,
   UnequipItemCommandSchema,
   UseItemCommandSchema,
@@ -453,6 +465,18 @@ export const PerkChosenEventSchema = z
   .strict();
 export type PerkChosenEvent = z.infer<typeof PerkChosenEventSchema>;
 
+/** Очко характеристики вложено (issue #22). */
+export const AttributeRaisedEventSchema = z
+  .object({
+    type: z.literal("AttributeRaised"),
+    worldId: z.string().uuid(),
+    playerId: z.string().uuid(),
+    attribute: z.enum(["str", "agi", "con", "will"]),
+    occurredAt: z.string(),
+  })
+  .strict();
+export type AttributeRaisedEvent = z.infer<typeof AttributeRaisedEventSchema>;
+
 /** Предмет получен (issue 5): дроп с сокровищ/сундуков, детерминированный. */
 export const ItemGainedEventSchema = z
   .object({
@@ -597,6 +621,7 @@ export const DomainEventSchema = z.discriminatedUnion("type", [
   PartyMemberAddedEventSchema,
   PerkChoiceOfferedEventSchema,
   PerkChosenEventSchema,
+  AttributeRaisedEventSchema,
   ItemGainedEventSchema,
   ItemEquippedEventSchema,
   ItemUnequippedEventSchema,
@@ -666,10 +691,18 @@ export const WorldViewSchema = z
         }),
       )
       .optional(),
-    /** Герой и прогрессия (issue 4): выбранные усиления и ожидающий выбор. */
+    /** Герой и прогрессия (issue 4): выбранные усиления и ожидающий выбор;
+     *  характеристики и невложенные очки (issue #22). */
     hero: z.object({
       perks: z.array(z.string()),
       pendingPerkChoice: z.boolean(),
+      attributes: z.object({
+        str: z.number().int(),
+        agi: z.number().int(),
+        con: z.number().int(),
+        will: z.number().int(),
+      }),
+      attributePoints: z.number().int(),
     }),
     /** Инвентарь (issue 5; расширение приёмки): предметы мира и экипировка
      *  по девяти слотам; расходники живут в items и применяются UseItem. */
@@ -735,6 +768,7 @@ export const CommandRejectionSchema = z
       "already_member",
       "no_pending_perk",
       "invalid_perk",
+      "no_attribute_points",
       "item_not_found",
       "item_not_equipped",
       "unauthorized",

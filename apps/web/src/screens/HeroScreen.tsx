@@ -4,8 +4,10 @@
  * инвентарь с кнопками надевания.
  */
 import {
+  ATTRIBUTE_DEFS,
   EQUIP_SLOTS,
   PERKS,
+  applyAttributes,
   applyEquipment,
   describeItemEffects,
   itemById,
@@ -51,7 +53,7 @@ export function HeroScreen() {
   const equippedIds = SLOT_ORDER.map((s) => view.inventory.equipment[s]).filter(
     (id): id is string => id !== null,
   );
-  const stats = applyEquipment(base, equippedIds);
+  const stats = applyEquipment(applyAttributes(base, view.hero.attributes), equippedIds);
 
   /** Слот «куклы»: экипирован — клик снимает предмет. */
   const renderSlot = (slot: (typeof SLOT_ORDER)[number]) => {
@@ -127,6 +129,48 @@ export function HeroScreen() {
         </div>
           </div>
         </div>
+      </section>
+
+      <section data-testid="hero-attributes">
+        <p className="font-semibold mb-1">Характеристики</p>
+        {view.hero.attributePoints > 0 && (
+          <p className="text-xs text-violet-300 mb-1" data-testid="attr-points">
+            Свободные очки: {view.hero.attributePoints} — распределите по характеристикам
+          </p>
+        )}
+        <ul className="flex flex-col gap-1">
+          {ATTRIBUTE_DEFS.map((def) => {
+            const value = view.hero.attributes[def.key];
+            const canRaise = view.hero.attributePoints > 0;
+            return (
+              <li
+                key={def.key}
+                data-testid={`attr-${def.key}`}
+                className="flex items-center justify-between rounded bg-slate-900/70 border border-slate-800 px-2 py-1.5"
+              >
+                <div className="text-xs">
+                  <span className="font-medium">{def.name}</span>
+                  <span className="text-slate-500"> — {def.description}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="tabular-nums font-semibold" data-testid={`attr-value-${def.key}`}>
+                    {value}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!canRaise}
+                    onClick={() => void gameStore.raiseAttribute(def.key)}
+                    className="rounded border border-violet-700 bg-violet-950/50 px-2 py-0.5 text-xs text-violet-200 active:bg-violet-900/60 disabled:opacity-40"
+                    data-testid={`attr-raise-${def.key}`}
+                    title={canRaise ? `+1 к ${def.name}` : "нет свободных очков"}
+                  >
+                    +
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       </section>
 
       <section data-testid="hero-perks">

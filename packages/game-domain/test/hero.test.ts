@@ -4,9 +4,13 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  ATTRIBUTE_DEFS,
+  ATTRIBUTE_POINTS_PER_LEVEL,
   PERKS,
+  applyAttributes,
   applyPerks,
   createCombat,
+  effectChanceMultiplier,
   levelForExperience,
   perkById,
   playerStats,
@@ -58,5 +62,56 @@ describe("усиления (issue 4)", () => {
     expect(levelForExperience(99)).toBe(1);
     expect(levelForExperience(100)).toBe(2);
     expect(levelForExperience(250)).toBe(3);
+  });
+});
+
+describe("характеристики (issue #22)", () => {
+  it("справочник: 4 характеристики с уникальными ключами", () => {
+    expect(ATTRIBUTE_DEFS.length).toBe(4);
+    expect(new Set(ATTRIBUTE_DEFS.map((d) => d.key)).size).toBe(4);
+    expect(ATTRIBUTE_DEFS.map((d) => d.key)).toEqual(["str", "agi", "con", "will"]);
+    expect(ATTRIBUTE_POINTS_PER_LEVEL).toBe(3);
+  });
+
+  it("applyAttributes: сила→атака, ловкость→скорость, тело→HP, защита без изменений", () => {
+    const base = playerStats(2);
+    const out = applyAttributes(base, { str: 2, agi: 1, con: 3, will: 0 });
+    expect(out.attack).toBe(base.attack + 2);
+    expect(out.speed).toBe(base.speed + 1);
+    expect(out.maxHp).toBe(base.maxHp + 6);
+    expect(out.defense).toBe(base.defense);
+    // Не мутирует вход.
+    expect(base.attack).toBe(playerStats(2).attack);
+  });
+
+  it("effectChanceMultiplier: −10% за очко воли, минимум 0.5×", () => {
+    expect(effectChanceMultiplier(0)).toBe(1);
+    expect(effectChanceMultiplier(3)).toBeCloseTo(0.7);
+    expect(effectChanceMultiplier(5)).toBe(0.5);
+    expect(effectChanceMultiplier(9)).toBe(0.5);
+  });
+
+  it("createCombat учитывает attributes игрока", () => {
+    const plain = createCombat("attr-seed", { id: "player", name: "Герой", level: 3 }, [
+      { name: "Гоблин 1", tier: 1 },
+    ]);
+    const boosted = createCombat(
+      "attr-seed",
+      {
+        id: "player",
+        name: "Герой",
+        level: 3,
+        attributes: { str: 2, agi: 1, con: 2, will: 4 },
+      },
+      [{ name: "Гоблин 1", tier: 1 }],
+    );
+    const p0 = plain.actors.find((a) => a.id === "player")!;
+    const p1 = boosted.actors.find((a) => a.id === "player")!;
+    expect(p1.attack).toBe(p0.attack + 2);
+    expect(p1.speed).toBe(p0.speed + 1);
+    expect(p1.maxHp).toBe(p0.maxHp + 4);
+    // Воля передаётся в боевую запись для сопротивления яду.
+    expect(p1.will).toBe(4);
+    expect(p0.will ?? 0).toBe(0);
   });
 });

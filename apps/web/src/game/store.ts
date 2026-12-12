@@ -574,6 +574,22 @@ export function createGameStore({ api }: StoreDeps) {
       }
     },
 
+    /** Повысить характеристику (issue #22): тратит свободное очко. */
+    async raiseAttribute(attribute: "str" | "agi" | "con" | "will"): Promise<void> {
+      if (!state.worldId) return;
+      try {
+        const events = await api.command({
+          type: "RaiseAttribute",
+          worldId: state.worldId,
+          attribute,
+        });
+        for (const e of events) await handleServerEvent(e);
+        await refreshView();
+      } catch (err) {
+        set({ error: err instanceof Error ? err.message : String(err) });
+      }
+    },
+
     /** Экипировать предмет (issue 5). */
     async equipItem(itemId: string): Promise<void> {
       if (!state.worldId) return;

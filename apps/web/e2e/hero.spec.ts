@@ -127,3 +127,31 @@ test("герой: кукла со слотами → экипировка → с
   expect(after.inventory.items).toContain(itemId);
   await expect(page.getByTestId(`hero-slot-${slot}`)).toContainText("пусто");
 });
+
+test("герой: характеристики — 4 атрибута, без очков кнопки недоступны (issue #22)", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const player = await register(request, "e2e-attrs");
+  const res = await postCommand(request, player, {
+    type: "CreateWorld",
+    seed: "e2e-attrs-world",
+    size: "small",
+  });
+  expect(res.status()).toBe(200);
+  const worldId = ((await res.json()) as { events: { worldId: string }[] }).events[0]!.worldId;
+  await bootClient(page, worldId, player);
+
+  await page.getByTestId("tab-hero").click();
+  const section = page.getByTestId("hero-attributes");
+  await expect(section).toContainText("Характеристики");
+  for (const key of ["str", "agi", "con", "will"]) {
+    await expect(page.getByTestId(`attr-${key}`)).toBeVisible();
+    await expect(page.getByTestId(`attr-value-${key}`)).toHaveText("0");
+    // Без свободных очков кнопка повышения неактивна.
+    await expect(page.getByTestId(`attr-raise-${key}`)).toBeDisabled();
+  }
+  // Предупреждения про свободные очки нет — очков 0.
+  await expect(page.getByTestId("attr-points")).toHaveCount(0);
+});

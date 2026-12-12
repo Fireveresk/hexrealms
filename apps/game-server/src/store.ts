@@ -16,9 +16,11 @@ import {
   hexDistance,
   hexKey,
   hexesWithin,
+  EMPTY_ATTRIBUTES,
   questDescription,
   questReward,
   questTitle,
+  type Attributes,
   type CampaignQuestType,
   type WorldMap,
 } from "@hexrealms/game-domain";
@@ -96,8 +98,14 @@ export interface MemberState {
   position: { q: number; r: number };
   gold: number;
   experience: number;
-  /** Герой (issue 4): выбранные усиления + флаг ожидающего выбора. */
-  hero: { perks: string[]; pendingPerkChoice: boolean };
+  /** Герой (issue 4): выбранные усиления + флаг ожидающего выбора;
+   *  характеристики и невложенные очки (issue #22). */
+  hero: {
+    perks: string[];
+    pendingPerkChoice: boolean;
+    attributes: Attributes;
+    attributePoints: number;
+  };
   /** Инвентарь (issue 5): предметы (id из библиотеки домена) и экипировка. */
   inventory: {
     items: string[];
@@ -116,7 +124,12 @@ export function memberOf(state: WorldState, playerId: string): MemberState {
       position: { ...state.map.spawn },
       gold: 0,
       experience: 0,
-      hero: { perks: [], pendingPerkChoice: false },
+      hero: {
+        perks: [],
+        pendingPerkChoice: false,
+        attributes: { ...EMPTY_ATTRIBUTES },
+        attributePoints: 0,
+      },
       inventory: { items: [], equipment: { ...EMPTY_EQUIPMENT } },
     };
     state.members[playerId] = m;
@@ -389,7 +402,12 @@ export class WorldStore {
         position: { ...m.position },
         gold: m.gold,
         experience: m.experience,
-        hero: { perks: [...m.hero.perks], pendingPerkChoice: m.hero.pendingPerkChoice },
+        hero: {
+          perks: [...m.hero.perks],
+          pendingPerkChoice: m.hero.pendingPerkChoice,
+          attributes: { ...m.hero.attributes },
+          attributePoints: m.hero.attributePoints,
+        },
         inventory: {
           items: [...m.inventory.items],
           equipment: { ...m.inventory.equipment },
@@ -592,6 +610,25 @@ export class WorldStore {
       worldId: state.worldId,
       playerId: actorId,
       perkId,
+      occurredAt: new Date().toISOString(),
+    });
+    await this.saveSnapshot(state);
+  }
+
+  /** Вложить очко характеристики (issue #22); эмитит AttributeRaised. */
+  async raiseAttribute(
+    state: WorldState,
+    actorId: string,
+    attribute: keyof Attributes,
+  ): Promise<void> {
+    const hero = memberOf(state, actorId).hero;
+    hero.attributes[attribute] += 1;
+    hero.attributePoints = Math.max(0, hero.attributePoints - 1);
+    await this.emit(state.worldId, {
+      type: "AttributeRaised",
+      worldId: state.worldId,
+      playerId: actorId,
+      attribute,
       occurredAt: new Date().toISOString(),
     });
     await this.saveSnapshot(state);
@@ -896,6 +933,12 @@ function applyEvent(state: WorldState, event: DomainEvent): void {
       hero.pendingPerkChoice = false;
       break;
     }
+    case "AttributeRaised": {
+      const hero = memberOf(state, event.playerId).hero;
+      hero.attributes[event.attribute] += 1;
+      hero.attributePoints = Math.max(0, hero.attributePoints - 1);
+      break;
+    }
     case "ItemGained": {
       const items = memberOf(state, event.playerId).inventory.items;
       if (!items.includes(event.itemId)) {
@@ -1101,6 +1144,8 @@ export function buildWorldView(
     hero: {
       perks: [...me.hero.perks],
       pendingPerkChoice: me.hero.pendingPerkChoice,
+      attributes: { ...me.hero.attributes },
+      attributePoints: me.hero.attributePoints,
     },
     inventory: {
       items: [...me.inventory.items],
@@ -1119,7 +1164,13 @@ function restoreMembers(snap: WorldSnapshot, map: WorldMap): Record<string, Memb
         position: { ...m.position },
         gold: m.gold,
         experience: m.experience,
-        hero: { perks: [...m.hero.perks], pendingPerkChoice: m.hero.pendingPerkChoice },
+        hero: {
+          perks: [...m.hero.perks],
+          pendingPerkChoice: m.hero.pendingPerkChoice,
+          // Старые записи без характеристик (issue #22) — дефолт на лету.
+          attributes: m.hero.attributes ? { ...m.hero.attributes } : { ...EMPTY_ATTRIBUTES },
+          attributePoints: m.hero.attributePoints ?? 0,
+        },
         inventory: {
           items: [...m.inventory.items],
           // Старые записи (три слота) — недостающие слоты null.
@@ -1134,8 +1185,18 @@ function restoreMembers(snap: WorldSnapshot, map: WorldMap): Record<string, Memb
     gold: snap.gold ?? 0,
     experience: snap.experience ?? 0,
     hero: snap.hero
-      ? { perks: [...snap.hero.perks], pendingPerkChoice: snap.hero.pendingPerkChoice }
-      : { perks: [], pendingPerkChoice: false },
+      ? {
+          perks: [...snap.hero.perks],
+          pendingPerkChoice: snap.hero.pendingPerkChoice,
+          attributes: snap.hero.attributes ? { ...snap.hero.attributes } : { ...EMPTY_ATTRIBUTES },
+          attributePoints: snap.hero.attributePoints ?? 0,
+        }
+      : {
+          perks: [],
+          pendingPerkChoice: false,
+          attributes: { ...EMPTY_ATTRIBUTES },
+          attributePoints: 0,
+        },
     inventory: snap.inventory
       ? {
           items: [...snap.inventory.items],

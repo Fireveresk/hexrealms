@@ -168,3 +168,58 @@ describe("прогрессия героя (issue 4)", () => {
     expect(player.maxHp).toBe(41);
   });
 });
+
+describe("характеристики (issue #22)", () => {
+  it("левел-ап даёт 3 очка; RaiseAttribute тратит очко и эмитит событие", async () => {
+    const { ctx } = await fightToVictory();
+    const { handler, store, persistence, worldId } = ctx;
+
+    const state = (await store.get(worldId))!;
+    expect(memberOf(state, "hero").hero.attributePoints).toBe(3);
+
+    const raised = await handler.execute(
+      { type: "RaiseAttribute", worldId, attribute: "str" },
+      "hero",
+    );
+    expect(raised.ok).toBe(true);
+    if (raised.ok) {
+      expect(raised.events.some((e) => e.type === "AttributeRaised")).toBe(true);
+    }
+    expect(memberOf(state, "hero").hero.attributes.str).toBe(1);
+    expect(memberOf(state, "hero").hero.attributePoints).toBe(2);
+
+    // Replay: новый стор над той же персистентностью видит распределение.
+    const store2 = new WorldStore(persistence);
+    const restored = (await store2.get(worldId))!;
+    expect(memberOf(restored, "hero").hero.attributes.str).toBe(1);
+    expect(memberOf(restored, "hero").hero.attributePoints).toBe(2);
+  });
+
+  it("RaiseAttribute без очков → no_attribute_points", async () => {
+    const ctx = await setupBattle();
+    const early = await ctx.handler.execute(
+      { type: "RaiseAttribute", worldId: ctx.worldId, attribute: "con" },
+      "hero",
+    );
+    expect(early.ok).toBe(false);
+    if (!early.ok) expect(early.rejection.code).toBe("no_attribute_points");
+  });
+
+  it("телосложение увеличивает HP в следующем бою", async () => {
+    const { ctx } = await fightToVictory();
+    const { handler, store, worldId } = ctx;
+
+    const r1 = await handler.execute(
+      { type: "RaiseAttribute", worldId, attribute: "con" },
+      "hero",
+    );
+    expect(r1.ok).toBe(true);
+
+    const state = (await store.get(worldId))!;
+    const combatId = await startBattleAt(ctx, state);
+    const entry = await store.getCombat(combatId);
+    const player = entry!.combat.actors.find((a) => a.id === "player")!;
+    // Уровень 2: 26 база + 2 HP за очко телосложения → 28.
+    expect(player.maxHp).toBe(28);
+  });
+});

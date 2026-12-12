@@ -240,6 +240,52 @@ describe("combat: структурированные эффекты (GH #1)", ()
     if (!result.ok) return;
     expect(result.effects).toEqual([]);
   });
+
+  it("воля снижает число отравлений и логирует сопротивление (issue #22)", () => {
+    // Одинаковые сиды, герой не убивает пауков слишком быстро: сравниваем
+    // долю отравлений с волей 0 и волей 5 (множитель 0.5×) на свипе сидов.
+    let poison0 = 0;
+    let poison5 = 0;
+    let resisted = 0;
+    const seeds = 12;
+    const play = (c0: Combat): { poisoned: boolean; resisted: boolean; combat: Combat } => {
+      let combat = c0;
+      let poisoned = false;
+      let resisted = false;
+      let steps = 0;
+      while (!isTerminal(combat.phase) && steps < 1000) {
+        const actor = currentActor(combat)!;
+        const r = submitAction(combat, actor.id, { kind: "attack" });
+        if (!r.ok) break;
+        combat = r.combat;
+        const hero = combat.actors.find((x) => x.id === "player")!;
+        if (hero.statusEffects.some((e) => e.kind === "poison")) poisoned = true;
+        if (combat.log.some((l) => l.includes("сопротивляется яду"))) resisted = true;
+        steps++;
+      }
+      return { poisoned, resisted, combat };
+    };
+    for (let s = 0; s < seeds; s++) {
+      const mk = (will: number) =>
+        createCombat(
+          `will-${s}`,
+          { ...HERO, attributes: { str: 0, agi: 0, con: 0, will } },
+          [
+            { name: "Паук", tier: 3 },
+            { name: "Паук", tier: 3 },
+            { name: "Паук", tier: 3 },
+          ],
+        );
+      const a = play(mk(0));
+      const b = play(mk(5));
+      if (a.poisoned) poison0++;
+      if (b.poisoned) poison5++;
+      if (b.resisted) resisted++;
+    }
+    expect(poison0).toBeGreaterThan(0);
+    expect(poison5).toBeLessThan(poison0);
+    expect(resisted).toBeGreaterThan(0);
+  });
 });
 
 describe("battleDifficulty (баланс от расстояния)", () => {

@@ -6,7 +6,7 @@
  * Детерминизм: вся случайность — через Rng от (seed, actionCount).
  */
 import { Rng, hashSeed } from "./rng.js";
-import { applyPerks } from "./hero.js";
+import { applyPerks, applyAttributes, effectChanceMultiplier, type Attributes } from "./hero.js";
 import { applyEquipment } from "./items.js";
 
 export type CombatPhase =
@@ -40,6 +40,8 @@ export interface Combatant {
   /** Монстры 2+ тира отравляют при ударе. */
   poisonOnHit: boolean;
   statusEffects: StatusEffect[];
+  /** Воля героя (issue #22): сопротивление наложению эффектов. */
+  will?: number;
 }
 
 export interface Combat {
@@ -151,6 +153,8 @@ export interface PlayerInput {
   perkIds?: string[];
   /** Экипированные предметы (issue 5): модификаторы поверх базы и перков. */
   equipmentIds?: string[];
+  /** Распределённые очки характеристик (issue #22). */
+  attributes?: Attributes;
 }
 export interface EnemyInput {
   name: string;
@@ -171,8 +175,12 @@ export function createCombat(
   enemies: EnemyInput[],
   opts: { pvp?: boolean } = {},
 ): Combat {
-  const base = playerStats(player.level, player.perkIds ?? []);
+  // Порядок применения: база уровня → перки → характеристики (issue #22) →
+  // экипировка. Все плоские модификаторы, порядок между собой не важен.
+  const base0 = playerStats(player.level, player.perkIds ?? []);
+  const base = player.attributes ? applyAttributes(base0, player.attributes) : base0;
   const p = player.equipmentIds?.length ? applyEquipment(base, player.equipmentIds) : base;
+  const will = player.attributes?.will ?? 0;
   const playerCombatant: Combatant = {
     id: "player",
     name: player.name,
@@ -186,6 +194,7 @@ export function createCombat(
     cooldowns: {},
     poisonOnHit: false,
     statusEffects: [],
+    will,
   };
   const enemyCombatants: Combatant[] = enemies.map((e, i) => {
     const s = e.stats ?? enemyStats(e.tier);
@@ -328,8 +337,10 @@ export function submitAction(combat: Combat, actorId: string, action: CombatActi
     `${actor.name} бьёт ${target.name}: ${damage} урона (${Math.max(0, t.hp)}/${t.maxHp} HP)`,
   );
 
-  // Отравление монстрами 2+ тира.
-  if (actor.poisonOnHit && t.hp > 0 && rng.next() < POISON.chance) {
+  // Отравление монстрами 2+ тира. Воля цели (issue #22) снижает шанс
+  // наложения (один draw rng — детерминизм сохранён).
+  const poisonChance = POISON.chance * effectChanceMultiplier(t.will ?? 0);
+  if (actor.poisonOnHit && t.hp > 0 && rng.next() < poisonChance) {
     const already = t.statusEffects.find((s) => s.kind === "poison");
     if (already) {
       already.remainingRounds = POISON.rounds;
@@ -337,6 +348,8 @@ export function submitAction(combat: Combat, actorId: string, action: CombatActi
       t.statusEffects.push({ kind: "poison", remainingRounds: POISON.rounds, power: POISON.power });
     }
     pushLog(next, `${target.name} отравлен (${POISON.rounds} раундов)`);
+  } else if (actor.poisonOnHit && t.hp > 0 && (t.will ?? 0) > 0) {
+    pushLog(next, `${target.name} сопротивляется яду`);
   }
 
   // --- Исходы ---

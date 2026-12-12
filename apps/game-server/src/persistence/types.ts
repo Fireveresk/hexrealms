@@ -4,7 +4,7 @@
  * и PostgreSQL через Drizzle (DATABASE_URL).
  */
 import type { DomainEvent, WorldSize } from "@hexrealms/game-contracts";
-import type { Combat } from "@hexrealms/game-domain";
+import type { Attributes, Combat } from "@hexrealms/game-domain";
 
 export interface SequencedEvent {
   seq: number;
@@ -29,7 +29,13 @@ export interface MemberSnapshot {
   position: { q: number; r: number };
   gold: number;
   experience: number;
-  hero: { perks: string[]; pendingPerkChoice: boolean };
+  /** Характеристики опциональны — старые снапшоты (issue #22) без них валидны. */
+  hero: {
+    perks: string[];
+    pendingPerkChoice: boolean;
+    attributes?: Attributes;
+    attributePoints?: number;
+  };
   inventory: {
     items: string[];
     equipment: Partial<
@@ -76,7 +82,14 @@ export interface WorldSnapshot {
   /** Участники отряда (issue 24); playerId — владелец (первый элемент). */
   memberIds: string[];
   /** Герой (issue 4); опционально — старые снапшоты без героя валидны. */
-  hero?: { perks: string[]; pendingPerkChoice: boolean } | undefined;
+  hero?:
+    | {
+        perks: string[];
+        pendingPerkChoice: boolean;
+        attributes?: Attributes;
+        attributePoints?: number;
+      }
+    | undefined;
   /** Инвентарь (issue 5); опционально — старые снапшоты валидны. */
   inventory?:
     | {

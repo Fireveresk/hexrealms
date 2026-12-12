@@ -22,6 +22,7 @@ import {
   submitAction as submitCombatAction,
   Rng,
   PERKS,
+  ATTRIBUTE_POINTS_PER_LEVEL,
   perkById,
   itemById,
   EQUIP_SLOTS,
@@ -294,6 +295,22 @@ export class CommandHandler {
           deduplicated: false,
         };
       }
+      case "RaiseAttribute": {
+        const owned = await this.ownedWorld(command.worldId, playerId);
+        if (!("state" in owned)) return owned;
+        const { state } = owned;
+        const hero = memberOf(state, playerId).hero;
+        if (hero.attributePoints <= 0) {
+          return reject("no_attribute_points", "нет свободных очков характеристик");
+        }
+        const before = this.store.getEvents(state.worldId).length;
+        await this.store.raiseAttribute(state, playerId, command.attribute);
+        return {
+          ok: true,
+          events: this.store.getEvents(state.worldId).slice(before) as DomainEvent[],
+          deduplicated: false,
+        };
+      }
       case "EquipItem": {
         const owned = await this.ownedWorld(command.worldId, playerId);
         if (!("state" in owned)) return owned;
@@ -479,6 +496,7 @@ export class CommandHandler {
       name: this.heroName(aHome),
       level: aLevel,
       perkIds: [...memberOf(aHome, aHome.playerId).hero.perks],
+      attributes: { ...memberOf(aHome, aHome.playerId).hero.attributes },
       equipmentIds: EQUIP_SLOTS.map(
         (s) => memberOf(aHome, aHome.playerId).inventory.equipment[s],
       ).filter((id): id is string => id !== null),
@@ -667,6 +685,7 @@ export class CommandHandler {
       name: this.theme().playerName,
       level: levelForExperience(actor.experience),
       perkIds: [...actor.hero.perks],
+      attributes: { ...actor.hero.attributes },
       equipmentIds: EQUIP_SLOTS.map((s) => actor.inventory.equipment[s]).filter(
         (id): id is string => id !== null,
       ),
@@ -874,6 +893,11 @@ export class CommandHandler {
       // Левел-ап (issue 4): открываем выбор усиления, пока есть невыбранные.
       const levelAfter = levelForExperience(victor.experience);
       const options = PERKS.filter((p) => !victor.hero.perks.includes(p.id));
+      if (levelAfter > levelBefore) {
+        // Характеристики (issue #22): +3 очка за уровень вне зависимости
+        // от наличия невыбранных перков.
+        victor.hero.attributePoints += ATTRIBUTE_POINTS_PER_LEVEL;
+      }
       if (levelAfter > levelBefore && options.length > 0) {
         victor.hero.pendingPerkChoice = true;
         perkOffered = {

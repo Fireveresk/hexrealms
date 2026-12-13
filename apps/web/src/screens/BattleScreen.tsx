@@ -53,7 +53,7 @@ const OUTCOME_TITLES: Record<string, string> = {
 };
 
 export function BattleScreen() {
-  const { combat, lastCombatRewards, view, combatFx, lastPvpResult } = useGameStore();
+  const { combat, lastCombatRewards, lastDeathPenalty, view, combatFx, lastPvpResult } = useGameStore();
   // Левел-ап (issue 4): пока ждёт выбор усиления — показываем варианты.
   const perkOptions = view?.hero.pendingPerkChoice
     ? PERKS.filter((p) => !view.hero.perks.includes(p.id))
@@ -318,6 +318,17 @@ export function BattleScreen() {
               data-testid="combat-rewards"
             >
               Награды: +{lastCombatRewards.gold} золота, +{lastCombatRewards.experience} опыта
+            </p>
+          )}
+          {/* Штраф за смерть (issue #24): потери + куда возрождаемся. */}
+          {combat.state === "defeat" && !combat.pvp && lastDeathPenalty && (
+            <p
+              key={`${combat.combatId}-${combat.log.length}-penalty`}
+              className="fx-pop text-xs text-rose-300"
+              data-testid="death-penalty"
+            >
+              Потеряно: {lastDeathPenalty.gold} золота, {lastDeathPenalty.experience} опыта ·
+              возрождение на спавне
             </p>
           )}
           <button

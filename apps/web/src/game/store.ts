@@ -24,6 +24,8 @@ export interface GameState {
   inDungeon: boolean;
   /** Награды последнего боя (issue 19): из CombatActionResolved с rewards. */
   lastCombatRewards: { gold: number; experience: number } | null;
+  /** Штраф за смерть (issue #24): из CombatActionResolved с deathPenalty. */
+  lastDeathPenalty: { gold: number; experience: number } | null;
   /**
    * Эффекты последнего действия боя (GH #1): источник → цель, урон, убийства.
    * Ключ logLength — чтобы экран боя отличал новое действие от уже
@@ -60,6 +62,7 @@ const initialState: GameState = {
   dungeonRunId: null,
   inDungeon: false,
   lastCombatRewards: null,
+  lastDeathPenalty: null,
   combatFx: null,
   worlds: null,
   notice: null,
@@ -144,7 +147,7 @@ export function createGameStore({ api }: StoreDeps) {
     switch (event.type) {
       case "CombatStarted":
         await refreshCombat(event.combatId);
-        set({ screen: "battle", lastCombatRewards: null, combatFx: null });
+        set({ screen: "battle", lastCombatRewards: null, lastDeathPenalty: null, combatFx: null });
         break;
       case "CombatActionResolved":
         await refreshCombat(event.combatId);
@@ -155,6 +158,7 @@ export function createGameStore({ api }: StoreDeps) {
               : null,
           ...(event.rewards ? { lastCombatRewards: event.rewards } : {}),
           ...(event.pvpResult ? { lastPvpResult: event.pvpResult } : {}),
+          ...(event.deathPenalty ? { lastDeathPenalty: event.deathPenalty } : {}),
         });
         // Терминальная фаза: вернём игрока на карту с актуальными наградами.
         if (event.state === "victory" || event.state === "defeat" || event.state === "retreat") {
@@ -520,6 +524,7 @@ export function createGameStore({ api }: StoreDeps) {
         combat: null,
         screen: "map",
         lastCombatRewards: null,
+        lastDeathPenalty: null,
         lastPvpResult: null,
         arena: { status: "idle", opponent: null },
       });

@@ -252,6 +252,110 @@ describe("issue 23: респаун на спавне после поражени
     expect(memberOf(restored, "hero").position).toEqual(restored.map.spawn);
   });
 
+  it("defeat в данже → playerPosition забега = спавн карты данжа", async () => {
+    // Карта данжа сеется от случайного runId — ищем забег с боевым событием.
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const store = new WorldStore();
+      const handler = new CommandHandler(store);
+      const state = await store.createWorld("hero", `respawn-dungeon-${attempt}`, "small");
+      const dungeon = state.map.events.find((e) => e.kind === "dungeon");
+      if (!dungeon) continue;
+      memberOf(state, "hero").position = { q: dungeon.q, r: dungeon.r };
+
+      const entered = await handler.execute(
+        { type: "EnterDungeon", worldId: state.worldId, eventId: dungeon.id },
+        "hero",
+      );
+      expect(entered.ok).toBe(true);
+      if (!entered.ok) return;
+      const battle = state.dungeonRun?.map.events.find((e) => e.kind === "battle");
+      if (!battle) continue; // этот забег без мобов — следующий
+      // Догоняем моба (в данже события сами не стартуют — игрок наступает).
+      state.dungeonRun!.playerPosition = { q: battle.q, r: battle.r };
+
+      const started = await handler.execute(
+        { type: "ResolveEvent", worldId: state.worldId, eventId: battle.id },
+        "hero",
+      );
+      expect(started.ok).toBe(true);
+      if (!started.ok) return;
+      const cs = started.events.find((e) => e.type === "CombatStarted") as CombatStartedEvent;
+
+      const entry = (await store.getCombat(cs.combatId))!;
+      entry.combat.actors.find((a) => a.id === "player")!.hp = 1;
+      for (const a of entry.combat.actors) {
+        if (a.side === "enemy") a.hp = a.maxHp = 1000;
+      }
+      await store.saveCombatEntry(entry);
+
+      let last: CombatActionResolvedEvent | undefined;
+      for (let i = 0; i < 100; i++) {
+        const r = await handler.execute(
+          { type: "SubmitCombatAction", combatId: cs.combatId, action: { kind: "attack" } },
+          "hero",
+        );
+        expect(r.ok).toBe(true);
+        if (!r.ok) break;
+        last = r.events.find((e) => e.type === "CombatActionResolved") as CombatActionResolvedEvent;
+        if (last.state === "victory" || last.state === "defeat" || last.state === "retreat") break;
+      }
+      expect(last).toBeDefined();
+      expect(last!.state).toBe("defeat");
+      // Позиция в данже общая (playerPosition), а не персональная: раньше герой
+      // «застревал» на гексе гибели.
+      expect(state.dungeonRun!.playerPosition).toEqual(state.dungeonRun!.map.spawn);
+      // В мире позиция — у входа в данж (не тронута респауном).
+      expect(memberOf(state, "hero").position).toEqual({ q: dungeon.q, r: dungeon.r });
+      return;
+    }
+    throw new Error("не найден забег данжа с боевым событием за 10 попыток");
+  });
+
+  it("defeat в мире → штраф −10% золота и опыта (issue #24)", async () => {
+    const store = new WorldStore();
+    const handler = new CommandHandler(store);
+    const state = await store.createWorld("hero", "penalty-defeat", "small");
+    const battle = state.map.events.find((e) => e.kind === "battle")!;
+    memberOf(state, "hero").position = { q: battle.q, r: battle.r };
+    memberOf(state, "hero").gold = 123;
+    memberOf(state, "hero").experience = 250;
+
+    const started = await handler.execute(
+      { type: "ResolveEvent", worldId: state.worldId, eventId: battle.id },
+      "hero",
+    );
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    const cs = started.events.find((e) => e.type === "CombatStarted") as CombatStartedEvent;
+
+    const entry = (await store.getCombat(cs.combatId))!;
+    entry.combat.actors.find((a) => a.id === "player")!.hp = 1;
+    for (const a of entry.combat.actors) {
+      if (a.side === "enemy") a.hp = a.maxHp = 1000;
+    }
+    await store.saveCombatEntry(entry);
+
+    let last: CombatActionResolvedEvent | undefined;
+    for (let i = 0; i < 100; i++) {
+      const r = await handler.execute(
+        { type: "SubmitCombatAction", combatId: cs.combatId, action: { kind: "attack" } },
+        "hero",
+      );
+      expect(r.ok).toBe(true);
+      if (!r.ok) break;
+      last = r.events.find((e) => e.type === "CombatActionResolved") as CombatActionResolvedEvent;
+      if (last.state === "victory" || last.state === "defeat" || last.state === "retreat") break;
+    }
+    expect(last).toBeDefined();
+    expect(last!.state).toBe("defeat");
+    // −10% с округлением вниз: 123 → 12 золота, 250 → 25 опыта.
+    expect(last!.deathPenalty).toEqual({ gold: 12, experience: 25 });
+    expect(memberOf(state, "hero").gold).toBe(111);
+    expect(memberOf(state, "hero").experience).toBe(225);
+    // Позиция — респаун на спавне.
+    expect(memberOf(state, "hero").position).toEqual(state.map.spawn);
+  });
+
   it("победа не трогает позицию (остаёмся на гексе боя)", async () => {
     const store = new WorldStore();
     const handler = new CommandHandler(store);

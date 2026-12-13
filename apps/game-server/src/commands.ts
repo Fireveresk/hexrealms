@@ -742,6 +742,21 @@ export class CommandHandler {
 
   /** Ход игрока + автоматические ходы врагов до очереди игрока (issue 16).
    *  PvP-арена (issue #8): ходы строго по очереди за обоих героев. */
+  /** Штраф за смерть (issue #24, опрос Boss'а): −10% золота и −10% опыта
+   *  (округление вниз) + респаун на спавне. PvP не штрафуем. */
+  private async applyDeathPenalty(
+    state: WorldState,
+    playerId: string,
+  ): Promise<{ gold: number; experience: number }> {
+    const actor = memberOf(state, playerId);
+    const gold = Math.floor(actor.gold * 0.1);
+    const experience = Math.floor(actor.experience * 0.1);
+    actor.gold -= gold;
+    actor.experience -= experience;
+    await this.store.respawnPlayer(state, playerId);
+    return { gold, experience };
+  }
+
   private async advanceCombat(
     entry: CombatEntry,
     action: {
@@ -847,12 +862,11 @@ export class CommandHandler {
     const catchupEffects = this.runEnemyTurns(entry);
     if (entry.combat.phase !== "actor_turn") {
       // Бой завершился до хода игрока (например, поражение от стартовых ходов).
-      // Респаун на спавне (issue #23) и здесь: герой погиб, не сделав ход.
+      // Респаун на спавне (issue #23) и штраф (issue #24) и здесь: герой
+      // погиб, не сделав ход.
+      let deathPenalty: { gold: number; experience: number } | undefined;
       if (entry.combat.phase === "defeat" && !entry.pvp) {
-        const actor = memberOf(state, playerId);
-        const map = state.dungeonRun ? state.dungeonRun.map : state.map;
-        actor.position = { ...map.spawn };
-        await this.store.persistSnapshot(state);
+        deathPenalty = await this.applyDeathPenalty(state, playerId);
       }
       await this.store.saveCombatEntry(entry);
       const event: DomainEvent = {
@@ -862,6 +876,7 @@ export class CommandHandler {
         actorId: "player",
         log: entry.combat.log,
         ...(catchupEffects.length > 0 ? { effects: catchupEffects } : {}),
+        ...(deathPenalty ? { deathPenalty } : {}),
         occurredAt: new Date().toISOString(),
       };
       return { ok: true, events: [event], deduplicated: false };
@@ -884,6 +899,7 @@ export class CommandHandler {
 
     // --- Исход: награды и разрешение события ---
     let rewards: { gold: number; experience: number } | undefined;
+    let deathPenalty: { gold: number; experience: number } | undefined;
     let perkOffered: DomainEvent | undefined;
     // Кампания (issue #12): события прогресса «охоты» идут в ответ, как
     // боевые — не через журнал (снапшот уже всё зафиксировал).
@@ -940,10 +956,7 @@ export class CommandHandler {
       // остаётся на гексе боя. В данже — спавн карты данжа. PvP-арена не
       // трогает позицию в домашнем мире. Фаза после ходов врагов: поражение
       // могло наступить и не на действии игрока.
-      const actor = memberOf(state, playerId);
-      const map = state.dungeonRun ? state.dungeonRun.map : state.map;
-      actor.position = { ...map.spawn };
-      await this.store.persistSnapshot(state);
+      deathPenalty = await this.applyDeathPenalty(state, playerId);
     }
 
     // Состояние боя после хода — в персистентность (переживает рестарт).
@@ -959,6 +972,7 @@ export class CommandHandler {
         log: logLines,
         ...(rewards ? { rewards } : {}),
         ...(effects.length > 0 ? { effects } : {}),
+        ...(deathPenalty ? { deathPenalty } : {}),
         occurredAt: new Date().toISOString(),
       },
     ];

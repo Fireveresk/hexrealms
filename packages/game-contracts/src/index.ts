@@ -356,6 +356,15 @@ export const CombatActionResolvedEventSchema = z
       })
       .strict()
       .optional(),
+    // Штраф за смерть (issue #24): потери золота и опыта при поражении —
+    // панель исхода показывает, что именно потерял герой.
+    deathPenalty: z
+      .object({
+        gold: z.number().int().nonnegative(),
+        experience: z.number().int().nonnegative(),
+      })
+      .strict()
+      .optional(),
     occurredAt: z.string(),
   })
   .strict();

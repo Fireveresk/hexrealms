@@ -281,6 +281,43 @@ describe("game store", () => {
     expect(store.getSnapshot().lastCombatRewards).toEqual({ gold: 25, experience: 40 });
   });
 
+  it("штраф за смерть из CombatActionResolved сохраняется (issue #24)", async () => {
+    await store.init();
+    api.combatView = makeCombat();
+    await store.dispatchServerEvent({
+      type: "CombatStarted",
+      combatId: COMBAT_ID,
+      worldId: WORLD_ID,
+      playerId: "00000000-0000-0000-0000-000000000000",
+      state: "actor_turn",
+      round: 1,
+      actors: [],
+      occurredAt: new Date().toISOString(),
+    });
+    await store.dispatchServerEvent({
+      type: "CombatActionResolved",
+      combatId: COMBAT_ID,
+      state: "defeat",
+      actorId: "enemy-1",
+      log: ["поражение"],
+      deathPenalty: { gold: 12, experience: 25 },
+      occurredAt: new Date().toISOString(),
+    });
+    expect(store.getSnapshot().lastDeathPenalty).toEqual({ gold: 12, experience: 25 });
+    // Следующий бой сбрасывает штраф.
+    await store.dispatchServerEvent({
+      type: "CombatStarted",
+      combatId: COMBAT_ID,
+      worldId: WORLD_ID,
+      playerId: "00000000-0000-4000-8000-000000000000",
+      state: "actor_turn",
+      round: 1,
+      actors: [],
+      occurredAt: new Date().toISOString(),
+    });
+    expect(store.getSnapshot().lastDeathPenalty).toBeNull();
+  });
+
   it("состояние данжа восстанавливается из проекции после reload (issue 15/17)", async () => {
     await store.init();
     const runId = "22222222-2222-4222-8222-222222222222";

@@ -457,6 +457,24 @@ export class WorldStore {
     await this.saveSnapshot(state);
   }
 
+  /** Респаун на спавне (issue #23): в данже позиция общая (playerPosition
+   *  забега) — без этого герой «застревал» на гексе гибели; в мире —
+   *  персональная позиция участника. Обзор вокруг спавна обновляется. */
+  async respawnPlayer(state: WorldState, actorId: string): Promise<void> {
+    if (state.dungeonRun) {
+      state.dungeonRun.playerPosition = { ...state.dungeonRun.map.spawn };
+      this.exploreAround(
+        state.dungeonRun.map,
+        state.dungeonRun.playerPosition,
+        state.dungeonRun.explored,
+      );
+    } else {
+      memberOf(state, actorId).position = { ...state.map.spawn };
+      this.exploreAround(state.map, memberOf(state, actorId).position, state.explored);
+    }
+    await this.saveSnapshot(state);
+  }
+
   /** Переместить игрока (валидация — в commands.ts). В данже позиция
    *  общая (забег совместный), в мире — персональная (issue #10). */
   async movePlayer(state: WorldState, actorId: string, q: number, r: number): Promise<void> {
